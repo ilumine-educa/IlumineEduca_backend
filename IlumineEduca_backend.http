@@ -1,0 +1,6 @@
+@IlumineEduca_backend_HostAddress = http://localhost:5215
+
+GET {{IlumineEduca_backend_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
