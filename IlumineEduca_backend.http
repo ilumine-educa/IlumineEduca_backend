@@ -1,6 +1,65 @@
-@IlumineEduca_backend_HostAddress = http://localhost:5215
+POST https://localhost:7226/api/responsavel/cadastro
+Content-Type: application/json
 
-GET {{IlumineEduca_backend_HostAddress}}/weatherforecast/
-Accept: application/json
+{
+    "nome": "Responsavel Teste",
+    "email": "teste@exemplo.com",
+    "senha": "SenhaTeste123456!"
+}
+
+###
+
+###
+POST https://localhost:7226/api/auth/login
+Content-Type: application/json
+
+{
+    "email": "teste@exemplo.com",
+    "senha": "SenhaTeste123456!"
+}
+
+###
+
+###
+GET https://localhost:7226/api/auth/me
+Authorization: Bearer SEU_TOKEN
+###
+
+
+###
+POST https://localhost:7226/api/crianca
+Content-Type: application/json
+
+{
+    "nomeCompleto": "Maria Teste",
+    "dataNascimento": "2018-05-15",
+    "gosto": "Animais e desenhos",
+    "tempoIntervalo": "00:15:00"
+}
+
+###
+
+###
+GET https://localhost:7226/api/crianca
+Authorization: Bearer SEU_TOKEN
+###
+
+###
+PUT https://localhost:7226/api/crianca/1/acessibilidade
+Authorization: Bearer SEU_TOKEN 
+Content-Type: application/json
+
+{
+    "fonteAmpliada": true,
+    "darkMode": true,
+    "coresQuentes": false,
+    "audio": true
+}
+
+###
+
+###
+GET https://localhost:7226/api/crianca/1/acessibilidade
+Authorization: Bearer SEU_TOKEN
 
 ###
