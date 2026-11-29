@@ -1,3 +1,4 @@
+
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.Services;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +16,7 @@ builder.Services.AddDbContext<IlumineEducaContext>(options =>
     )
 );
 
+// CORS
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
@@ -72,6 +74,7 @@ builder.Services.AddAuthentication(
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 
+// Documentacao OpenAPI
 builder.Services.AddOpenApi(options =>
 {
     // Configuracoes gerais da documentacao
@@ -85,6 +88,7 @@ builder.Services.AddOpenApi(options =>
                 "Autenticacao JWT com validade de 1 hora.";
 
             // Servidores disponiveis
+
             document.Servers = new List<OpenApiServer>
         {
             new OpenApiServer
@@ -95,9 +99,15 @@ builder.Services.AddOpenApi(options =>
             new OpenApiServer
             {
                 Url = "https://localhost:7226",
-                Description = "Ambiente de desenvolvimento"
+                Description = "Ambiente de desenvolvimento HTTPS"
+            },
+            new OpenApiServer
+            {
+                Url = "http://localhost:5215",
+                Description = "Ambiente de testes local HTTP"
             }
         };
+
 
             // Esquema de autenticacao JWT
             document.Components ??= new OpenApiComponents();
@@ -117,7 +127,7 @@ builder.Services.AddOpenApi(options =>
             return Task.CompletedTask;
         });
 
-    // Identificar endpoints protegidos
+    // Configuracoes das operacoes
     options.AddOperationTransformer(
         (operation, context, cancellationToken) =>
         {
@@ -130,6 +140,7 @@ builder.Services.AddOpenApi(options =>
             bool permiteAnonimo =
                 metadata.OfType<IAllowAnonymous>().Any();
 
+            // Identificar endpoints protegidos
             if (exigeAutenticacao && !permiteAnonimo)
             {
                 operation.Security ??=
@@ -143,14 +154,15 @@ builder.Services.AddOpenApi(options =>
                     });
             }
 
-
-            // Documentar os dois formatos de erro no cadastro de criancas
+            // Documentar os dois formatos de erro
+            // no cadastro de criancas
             if (context.Description.HttpMethod == "POST" &&
                 string.Equals(
                     context.Description.RelativePath,
                     "api/Crianca",
                     StringComparison.OrdinalIgnoreCase) &&
-                operation.Responses?.TryGetValue("400", out var resposta400) == true &&
+                operation.Responses?.TryGetValue(
+                    "400", out var resposta400) == true &&
                 resposta400 is OpenApiResponse erro400 &&
                 erro400.Content != null)
             {
@@ -164,28 +176,40 @@ builder.Services.AddOpenApi(options =>
                         tipo.Schema = new OpenApiSchema
                         {
                             AnyOf = new List<IOpenApiSchema>
-                {
-                    new OpenApiSchemaReference(
-                        "ValidationProblemDetails", context.Document),
+                            {
+                                new OpenApiSchemaReference(
+                                    "ValidationProblemDetails",
+                                    context.Document),
 
-                    new OpenApiSchemaReference(
-                        "MensagemRespostaDTO", context.Document)
-                }
+                                new OpenApiSchemaReference(
+                                    "MensagemRespostaDTO",
+                                    context.Document)
+                            }
                         };
                     }
                 }
+            }
 
-                erro400.Content["application/problem+json"] =
+            // Documentar application/problem+json
+            // nos erros de validacao
+            if (operation.Responses?.TryGetValue(
+                    "400", out var respostaValidacao) == true &&
+                respostaValidacao is OpenApiResponse erroValidacao &&
+                erroValidacao.Content != null)
+            {
+                erroValidacao.Content["application/problem+json"] =
                     new OpenApiMediaType
                     {
                         Schema = new OpenApiSchemaReference(
-                            "ValidationProblemDetails", context.Document)
+                            "ValidationProblemDetails",
+                            context.Document)
                     };
             }
 
             // Documentar respostas de autenticacao
             if (exigeAutenticacao && !permiteAnonimo &&
-                operation.Responses?.TryGetValue("401", out var resposta401) == true &&
+                operation.Responses?.TryGetValue(
+                    "401", out var resposta401) == true &&
                 resposta401 is OpenApiResponse erro401)
             {
                 erro401.Description =
@@ -208,7 +232,8 @@ builder.Services.AddOpenApi(options =>
                             if (media is OpenApiMediaType tipo)
                             {
                                 tipo.Schema = new OpenApiSchemaReference(
-                                    "MensagemRespostaDTO", context.Document);
+                                    "MensagemRespostaDTO",
+                                    context.Document);
                             }
                         }
                     }

@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using IlumineEduca_backend.DTOs;
 
 namespace IlumineEduca_backend.Controllers
 {
@@ -7,13 +8,15 @@ namespace IlumineEduca_backend.Controllers
     public class StatusController : ControllerBase
     {
         [HttpGet]
+        [ProducesResponseType(typeof(StatusRespostaDTO),
+            StatusCodes.Status200OK)]
         public IActionResult GetStatus()
         {
-            return Ok(new
+            return Ok(new StatusRespostaDTO
             {
-                status = "Online",
-                aplicacao = "Ilumine.Educa",
-                mensagem = "Backend funcionando corretamente!"
+                Status = "Online",
+                Aplicacao = "Ilumine.Educa",
+                Mensagem = "Backend funcionando corretamente!"
             });
         }
     }

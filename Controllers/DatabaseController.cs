@@ -1,6 +1,8 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using IlumineEduca_backend.Data;
+using IlumineEduca_backend.DTOs;
 using System.Diagnostics;
 
 namespace IlumineEduca_backend.Controllers
@@ -17,6 +19,10 @@ namespace IlumineEduca_backend.Controllers
         }
 
         [HttpGet("teste")]
+        [ProducesResponseType(typeof(DatabaseRespostaDTO),
+            StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(DatabaseRespostaDTO),
+            StatusCodes.Status503ServiceUnavailable)]
         public async Task<IActionResult> TestarConexao()
         {
             try
@@ -24,21 +30,23 @@ namespace IlumineEduca_backend.Controllers
                 await _context.Database.OpenConnectionAsync();
                 await _context.Database.CloseConnectionAsync();
 
-                return Ok(new
+                return Ok(new DatabaseRespostaDTO
                 {
-                    conectado = true,
-                    mensagem = "Conexao realizada com sucesso!"
+                    Conectado = true,
+                    Mensagem = "Conexao realizada com sucesso!"
                 });
             }
             catch (Exception ex)
             {
                 Debug.WriteLine(ex.ToString());
 
-                return StatusCode(503, new
-                {
-                    conectado = false,
-                    mensagem = "Erro ao conectar ao banco de dados."
-                });
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new DatabaseRespostaDTO
+                    {
+                        Conectado = false,
+                        Mensagem = "Erro ao conectar ao banco de dados."
+                    });
             }
         }
     }
