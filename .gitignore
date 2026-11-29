@@ -71,3 +71,7 @@ http-client.private.env.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Requisicoes HTTP privadas
+*.local.http
+http-client.private.env.json
