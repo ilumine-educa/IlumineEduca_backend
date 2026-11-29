@@ -32,6 +32,9 @@ builder.Services.AddScoped<ResponsavelService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<CriancaService>();
 builder.Services.AddScoped<AcessibilidadeService>();
+builder.Services.AddScoped<AtividadeService>();
+builder.Services.AddScoped<DadosUsoService>();
+builder.Services.AddScoped<TermoDeUsoService>();
 
 // Chave secreta JWT
 var jwtKey = builder.Configuration["Jwt:Key"]
