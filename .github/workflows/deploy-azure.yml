@@ -1,0 +1,74 @@
+
+name: Build and Deploy Ilumine.Educa API
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+concurrency:
+  group: ilumine-educa-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout do repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Restaurar dependencias
+        run: dotnet restore IlumineEduca_backend.csproj
+
+      - name: Compilar projeto
+        run: dotnet build IlumineEduca_backend.csproj -c Release --no-restore
+
+      - name: Preparar publicacao
+        run: dotnet publish IlumineEduca_backend.csproj -c Release --no-build -o ./publish
+
+      - name: Enviar artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: ilumine-educa-api
+          path: ./publish
+
+  deploy:
+    runs-on: windows-latest
+    needs: build
+
+    if: github.ref == 'refs/heads/main'
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Baixar artefato
+        uses: actions/download-artifact@v4
+        with:
+          name: ilumine-educa-api
+          path: ./publish
+
+      - name: Autenticar no Azure via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Publicar backend no Azure
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: 'ilumine-educa-api'
+          package: ./publish
