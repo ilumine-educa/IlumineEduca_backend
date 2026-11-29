@@ -1,3 +1,24 @@
+@local = https://localhost:7226
+@azure = https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net
+
+### Status do Azure
+GET {{azure}}/api/status
+
+###
+
+### Conexão com o banco
+GET {{azure}}/api/database/teste
+
+###
+
+### Verificar documentação publicada
+GET {{azure}}/openapi/v1.json
+
+###
+
+### Verificar rota de perfil
+GET {{azure}}/api/responsavel/perfil
+
 POST https://localhost:7226/api/responsavel/cadastro
 Content-Type: application/json
 
@@ -28,6 +49,7 @@ Authorization: Bearer SEU_TOKEN
 
 ###
 POST https://localhost:7226/api/crianca
+Authorization: Bearer SEU_TOKEN
 Content-Type: application/json
 
 {
@@ -63,3 +85,146 @@ GET https://localhost:7226/api/crianca/1/acessibilidade
 Authorization: Bearer SEU_TOKEN
 
 ###
+
+### Consultar perfil do responsável
+
+GET https://localhost:7226/api/responsavel/perfil
+Authorization: Bearer SEU_TOKEN
+Accept: application/json
+
+###
+
+### Login
+
+POST https://localhost:7226/api/auth/login
+Content-Type: application/json
+
+{
+    "email": "localqa-a-4227e61445@example.test",
+    "senha": "Teste@12345"
+}
+
+### Cadastrar responsável de teste
+
+POST https://localhost:7226/api/responsavel/cadastro
+Content-Type: application/json
+
+{
+    "nome": "Responsavel Teste",
+    "email": "teste@ilumine.example",
+    "senha": "Ilumine@Teste123"
+}
+
+### Login de teste
+
+POST https://localhost:7226/api/auth/login
+Content-Type: application/json
+
+{
+    "email": "teste@ilumine.example",
+    "senha": "Ilumine@Teste123"
+}
+
+###
+
+### Atualizar perfil do responsável
+
+PUT https://localhost:7226/api/responsavel/perfil
+Authorization: Bearer SEU_TOKEN
+Content-Type: application/json
+
+{
+    "nome": "Responsavel Atualizado",
+    "email": "atualizado@exemplo.com"
+}
+
+### Cadastrar conta de integração no Azure
+
+POST https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/responsavel/cadastro
+Content-Type: application/json
+
+{
+    "nome": "Responsavel Integracao",
+    "email": "integracao@ilumine.example",
+    "senha": "Ilumine@Integracao2026!"
+}
+
+### Login de integração no Azure
+
+POST https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/auth/login
+Content-Type: application/json
+
+{
+    "email": "integracao@ilumine.example",
+    "senha": "Ilumine@Integracao2026!"
+}
+
+### Verificar consulta do perfil no Azure
+
+GET https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/responsavel/perfil
+
+###
+
+### Login no Azure
+
+POST https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/auth/login
+Content-Type: application/json
+
+{
+    "email": "integracao@ilumine.example",
+    "senha": "Ilumine@Integracao2026!"
+}
+
+###
+
+### Consultar perfil no Azure
+
+GET https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/responsavel/perfil
+Authorization: Bearer SEU_TOKEN
+
+### Listar crianças
+
+GET https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/crianca
+Authorization: Bearer SEU_TOKEN
+
+### Cadastrar criança no Azure
+
+POST https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/crianca
+Authorization: Bearer SEU_TOKEN
+Content-Type: application/json
+
+{
+    "nomeCompleto": "Maria Teste",
+    "dataNascimento": "2018-05-15",
+    "gosto": "Animais e desenhos",
+    "tempoIntervalo": "00:15:00"
+}
+
+### Configurar acessibilidade no Azure
+
+PUT https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/crianca/3/acessibilidade
+Authorization: Bearer SEU_TOKEN
+Content-Type: application/json
+
+{
+    "fonteAmpliada": true,
+    "darkMode": true,
+    "coresQuentes": false,
+    "audio": true
+}
+
+### Consultar acessibilidade no Azure
+
+GET https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/crianca/3/acessibilidade
+Authorization: Bearer SEU_TOKEN 
+
+### Atualizar perfil no Azure
+
+PUT https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net/api/responsavel/perfil
+Authorization: Bearer SEU_TOKEN
+Content-Type: application/json
+
+{
+    "nome": "Responsavel Integracao",
+    "email": "integracao@ilumine.example"
+}

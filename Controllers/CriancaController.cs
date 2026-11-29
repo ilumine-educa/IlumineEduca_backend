@@ -18,6 +18,11 @@ public class CriancaController : ControllerBase
     }
 
     [HttpPost]
+    [ProducesResponseType(typeof(CriancaRespostaDTO),
+        StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ValidationProblemDetails),
+        StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Cadastrar(
         CadastroCriancaDTO dto)
     {
@@ -36,7 +41,7 @@ public class CriancaController : ControllerBase
         {
             return BadRequest(new
             {
-                mensagem = "Informe uma data de nascimento valida, correspondente a uma idade entre 5 e 15 anos."
+                mensagem = "Informe uma data de nascimento valida, correspondente a uma idade entre 4 e 14 anos."
             });
         }
 
@@ -44,6 +49,9 @@ public class CriancaController : ControllerBase
     }
 
     [HttpGet]
+    [ProducesResponseType(typeof(List<CriancaRespostaDTO>),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Listar()
     {
         if (!int.TryParse(

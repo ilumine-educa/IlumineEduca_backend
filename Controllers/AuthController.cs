@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using IlumineEduca_backend.DTOs;
 using IlumineEduca_backend.Services;
@@ -18,32 +19,37 @@ public class AuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpPost("login")]
+    [ProducesResponseType(typeof(LoginRespostaDTO), 200)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), 400)]
+    [ProducesResponseType(typeof(MensagemRespostaDTO), 401)]
     public async Task<IActionResult> Login(LoginDTO dto)
     {
         var token = await _service.LoginAsync(dto);
 
         if (token == null)
         {
-            return Unauthorized(new
+            return Unauthorized(new MensagemRespostaDTO
             {
-                mensagem = "E-mail ou senha incorretos."
+                Mensagem = "E-mail ou senha incorretos."
             });
         }
 
-        return Ok(new
+        return Ok(new LoginRespostaDTO
         {
-            mensagem = "Login realizado com sucesso!",
-            token = token
+            Mensagem = "Login realizado com sucesso!",
+            Token = token
         });
     }
 
     [Authorize]
     [HttpGet("me")]
+    [ProducesResponseType(typeof(MeRespostaDTO), 200)]
+    [ProducesResponseType(401)]
     public IActionResult Me()
     {
-        return Ok(new
+        return Ok(new MeRespostaDTO
         {
-            responsavelId = User.FindFirst("sub")?.Value
+            ResponsavelId = User.FindFirst("sub")?.Value
         });
     }
 }

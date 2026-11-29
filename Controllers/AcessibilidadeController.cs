@@ -19,6 +19,11 @@ public class AcessibilidadeController : ControllerBase
     }
 
     [HttpGet]
+    [ProducesResponseType(typeof(AcessibilidadeRespostaDTO),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(MensagemRespostaDTO),
+        StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Consultar(int criancaId)
     {
         if (!int.TryParse(
@@ -43,6 +48,13 @@ public class AcessibilidadeController : ControllerBase
     }
 
     [HttpPut]
+    [ProducesResponseType(typeof(AcessibilidadeRespostaDTO),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails),
+        StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(MensagemRespostaDTO),
+        StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Salvar(
         int criancaId, AcessibilidadeDTO dto)
     {

@@ -92,6 +92,36 @@ public class CriancaService
         return criancas;
     }
 
+
+    public async Task<CriancaRespostaDTO?> ConsultarAsync(
+        int criancaId, int responsavelId)
+    {
+        var hoje = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        var crianca = await _context.Set<Crianca>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c =>
+                c.Id == criancaId &&
+                c.ResponsavelId == responsavelId);
+
+        if (crianca == null)
+        {
+            return null;
+        }
+
+        return new CriancaRespostaDTO
+        {
+            Id = crianca.Id,
+            NomeCompleto = crianca.NomeCompleto,
+            DataNascimento = crianca.DataNascimento,
+            Gosto = crianca.Gosto,
+            Idade = CalcularIdade(crianca.DataNascimento, hoje),
+            TempoIntervalo = crianca.TempoIntervalo,
+            DataCriacaoPerfil = crianca.DataCriacaoPerfil
+        };
+    }
+
+
     private static int CalcularIdade(
         DateOnly nascimento, DateOnly hoje)
     {

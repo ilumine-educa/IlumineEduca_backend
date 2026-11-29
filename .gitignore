@@ -1,4 +1,5 @@
-# Visual Studio
+
+# Visual Studio e outras IDEs
 .vs/
 .vscode/
 .idea/
@@ -23,29 +24,50 @@ secrets.json
 .env.*
 !.env.example
 appsettings.Local.json
+appsettings.Development.json
+appsettings.Production.json
+appsettings.*.local.json
+
+# Azure e perfis de publicação
+*.pubxml
+*.pubxml.user
+*.publishsettings
+.azure/
 
 # Arquivos temporários
 *.tmp
 *.temp
 *.cache
 *.log
+*.bak
 
 # Testes
 TestResults/
 coverage/
+coverage.*
 
 # Banco de dados local
 *.mdf
 *.ldf
+*.ndf
+*.bak
 
-# Certificados
+# Certificados e chaves
 *.pfx
 *.pem
 *.key
+*.p12
 
-# Requisições HTTP com tokens locais
+# Requisições HTTP com credenciais
 *.http.user
+http-client.private.env.json
+
+# Pacotes de publicação
+*.zip
+*.deploy.cmd
+*.SetParameters.xml
 
 # Sistema operacional
 .DS_Store
 Thumbs.db
+Desktop.ini
