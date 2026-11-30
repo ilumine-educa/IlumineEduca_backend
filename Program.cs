@@ -6,12 +6,14 @@ using System.Threading.RateLimiting;
 using System.Security.Claims;
 using Azure.Core;
 using Azure.Identity;
+using IlumineEduca_backend.Controllers;
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -93,7 +95,15 @@ builder.Services.AddAuthentication(
 });
 
 builder.Services.AddAuthorization();
-builder.Services.AddControllers();
+var mvc = builder.Services.AddControllers();
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddScoped<RecomendacaoAtividadeService>();
+}
+else
+{
+    mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new OcultarRecomendacaoAtividade()));
+}
 
 // Documentacao OpenAPI
 builder.Services.AddOpenApi(options =>
@@ -127,6 +137,13 @@ builder.Services.AddOpenApi(options =>
                     Description = "Ambiente de testes local HTTP"
                 }
             };
+
+            if (document.Paths?.TryGetValue("/api/ia/recomendar-atividade", out var rota) == true &&
+                rota.Operations?.TryGetValue(HttpMethod.Post, out var recomendacao) == true)
+            {
+                recomendacao.Servers = document.Servers.Where(
+                    servidor => Uri.TryCreate(servidor.Url, UriKind.Absolute, out var uri) && uri.IsLoopback).ToList();
+            }
 
             // Esquema de autenticacao JWT
             document.Components ??= new OpenApiComponents();
@@ -265,7 +282,7 @@ builder.Services.AddOpenApi(options =>
 
 // INTELIGÊNCIA ARTIFICIAL - MICROSOFT FOUNDRY
 
-builder.Services.AddSingleton<TokenCredential>(sp =>
+builder.Services.TryAddSingleton<TokenCredential>(_ =>
 {
     if (builder.Environment.IsDevelopment())
     {
