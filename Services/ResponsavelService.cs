@@ -12,9 +12,12 @@ public class ResponsavelService
     private readonly IlumineEducaContext _context;
     private readonly PasswordHasher<Responsavel> _passwordHasher;
 
-    public ResponsavelService(IlumineEducaContext context)
+    private readonly ILogger<ResponsavelService> _logger;
+
+    public ResponsavelService(IlumineEducaContext context, ILogger<ResponsavelService> logger)
     {
         _context = context;
+        _logger = logger;
         _passwordHasher = new PasswordHasher<Responsavel>();
     }
 
@@ -43,7 +46,16 @@ public class ResponsavelService
 
         _context.Set<Responsavel>().Add(responsavel);
 
-        await _context.SaveChangesAsync();
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException erro) when (EhConflitoDeUnicidade(erro))
+        {
+            _context.Entry(responsavel).State = EntityState.Detached;
+            _logger.LogWarning("Conflito de unicidade ao persistir um cadastro simultâneo.");
+            return null;
+        }
 
         return responsavel.Id;
     }
@@ -96,10 +108,9 @@ public class ResponsavelService
         {
             await _context.SaveChangesAsync();
         }
-        catch (DbUpdateException ex)
-            when (ex.InnerException is SqlException sqlEx
-                  && (sqlEx.Number == 2601 || sqlEx.Number == 2627))
+        catch (DbUpdateException erro) when (EhConflitoDeUnicidade(erro))
         {
+            _logger.LogWarning("Conflito de unicidade ao persistir uma atualização de responsável.");
             return (null, true);
         }
 
@@ -111,4 +122,7 @@ public class ResponsavelService
             DataCriacao = responsavel.DataCriacao
         }, false);
     }
+
+    private static bool EhConflitoDeUnicidade(DbUpdateException erro) =>
+        erro.InnerException is SqlException { Number: 2601 or 2627 };
 }

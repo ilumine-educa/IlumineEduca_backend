@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
@@ -13,34 +14,36 @@ public class AuthService
 {
     private readonly IlumineEducaContext _context;
     private readonly IConfiguration _configuration;
+    private readonly ILogger<AuthService> _logger;
+    private readonly PasswordHasher<Responsavel> _passwordHasher = new();
 
     public AuthService(
         IlumineEducaContext context,
-        IConfiguration configuration)
+        IConfiguration configuration, ILogger<AuthService> logger)
     {
         _context = context;
         _configuration = configuration;
+        _logger = logger;
     }
 
-    public async Task<string?> LoginAsync(LoginDTO dto)
+    public async Task<string?> LoginAsync(LoginDTO dto, CancellationToken cancellationToken = default)
     {
         string email = dto.Email.Trim().ToLowerInvariant();
 
         var responsavel = await _context.Set<Responsavel>()
-            .FirstOrDefaultAsync(r => r.Email == email);
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => r.Email == email, cancellationToken);
 
         if (responsavel == null)
         {
             return null;
         }
 
-        var passwordHasher = new PasswordHasher<Responsavel>();
-
         PasswordVerificationResult resultado;
 
         try
         {
-            resultado = passwordHasher.VerifyHashedPassword(
+            resultado = _passwordHasher.VerifyHashedPassword(
                 responsavel,
                 responsavel.Senha,
                 dto.Senha
@@ -48,6 +51,7 @@ public class AuthService
         }
         catch (FormatException)
         {
+            _logger.LogWarning("Formato inválido no hash de senha armazenado.");
             return null;
         }
 
@@ -56,7 +60,31 @@ public class AuthService
             return null;
         }
 
+        if (resultado == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            await AtualizarHashAsync(responsavel, dto.Senha, cancellationToken);
+        }
+
         return GerarToken(responsavel);
+    }
+
+    private async Task AtualizarHashAsync(Responsavel responsavel, string senha, CancellationToken cancellationToken)
+    {
+        var hashAnterior = responsavel.Senha;
+        var novoHash = _passwordHasher.HashPassword(responsavel, senha);
+
+        try
+        {
+            // A comparação binária evita substituir outro valor quando o banco usa collation sem distinção de caixa.
+            await _context.Responsavels
+                .Where(r => r.Id == responsavel.Id &&
+                    EF.Functions.Collate(r.Senha, "Latin1_General_100_BIN2") == hashAnterior)
+                .ExecuteUpdateAsync(alteracoes => alteracoes.SetProperty(r => r.Senha, novoHash), cancellationToken);
+        }
+        catch (SqlException erro)
+        {
+            _logger.LogWarning("Falha ao atualizar o hash de senha. Código SQL: {CodigoSql}.", erro.Number);
+        }
     }
 
     private string GerarToken(Responsavel responsavel)

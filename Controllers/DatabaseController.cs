@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.DTOs;
-using System.Diagnostics;
 
 namespace IlumineEduca_backend.Controllers
 {
@@ -12,10 +11,12 @@ namespace IlumineEduca_backend.Controllers
     public class DatabaseController : ControllerBase
     {
         private readonly IlumineEducaContext _context;
+        private readonly ILogger<DatabaseController> _logger;
 
-        public DatabaseController(IlumineEducaContext context)
+        public DatabaseController(IlumineEducaContext context, ILogger<DatabaseController> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         [HttpGet("teste")]
@@ -38,7 +39,7 @@ namespace IlumineEduca_backend.Controllers
             }
             catch (Exception ex)
             {
-                Debug.WriteLine(ex.ToString());
+                _logger.LogWarning("Falha na verificação de conexão com o banco. Tipo técnico: {TipoFalha}.", ex.GetType().Name);
 
                 return StatusCode(
                     StatusCodes.Status503ServiceUnavailable,

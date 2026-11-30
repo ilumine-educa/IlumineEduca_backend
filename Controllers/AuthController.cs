@@ -1,5 +1,7 @@
 ﻿
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using IlumineEduca_backend.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using IlumineEduca_backend.DTOs;
 using IlumineEduca_backend.Services;
@@ -19,12 +21,14 @@ public class AuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpPost("login")]
+    [EnableRateLimiting(ProtecaoHttp.LimiteLogin)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(LoginRespostaDTO), 200)]
     [ProducesResponseType(typeof(ValidationProblemDetails), 400)]
     [ProducesResponseType(typeof(MensagemRespostaDTO), 401)]
-    public async Task<IActionResult> Login(LoginDTO dto)
+    public async Task<IActionResult> Login(LoginDTO dto, CancellationToken cancellationToken)
     {
-        var token = await _service.LoginAsync(dto);
+        var token = await _service.LoginAsync(dto, cancellationToken);
 
         if (token == null)
         {
