@@ -53,6 +53,7 @@ builder.Services.AddScoped<DadosUsoService>();
 builder.Services.AddScoped<TermoDeUsoService>();
 builder.Services.AddScoped<DisciplinaService>();
 builder.Services.AddScoped<FaseService>();
+builder.Services.AddScoped<ContextoEducacionalLumeService>();
 
 // Chave secreta JWT
 var jwtKey = builder.Configuration["Jwt:Key"]
@@ -223,6 +224,15 @@ builder.Services.AddOpenApi(options =>
                             "ValidationProblemDetails",
                             context.Document)
                     };
+            }
+
+            if (context.Description.HttpMethod == "POST" &&
+                string.Equals(context.Description.RelativePath, "api/ia/perguntar", StringComparison.OrdinalIgnoreCase) &&
+                operation.Responses?.TryGetValue("404", out var respostaLume404) == true &&
+                respostaLume404 is OpenApiResponse erroLume404)
+            {
+                erroLume404.Description =
+                    "Lume indisponível neste ambiente, criança inexistente ou criança de outro responsável.";
             }
 
             // Documentar respostas de autenticacao

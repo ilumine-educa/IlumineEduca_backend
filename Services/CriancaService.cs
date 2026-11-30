@@ -183,7 +183,7 @@ public class CriancaService
         return idade is >= 4 and <= 14 ? idade : null;
     }
 
-    private static int CalcularIdade(
+    internal static int CalcularIdade(
         DateOnly nascimento, DateOnly hoje)
     {
         int idade = hoje.Year - nascimento.Year;
