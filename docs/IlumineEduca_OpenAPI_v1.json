@@ -2024,7 +2024,7 @@
           "InteligenciaArtificial"
         ],
         "summary": "Enviar uma pergunta ao Lume",
-        "description": "Disponível em Development. Informe criancaId (inteiro positivo) para personalizar a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. Omitir criancaId ou enviar null mantém a pergunta sem personalização.",
+        "description": "Disponível em Development. Informe criancaId (inteiro positivo) para personalizar a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. Omitir criancaId ou enviar null mantém a pergunta sem personalização. Em Production, uma requisição autenticada e válida recebe 404.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2047,24 +2047,7 @@
         },
         "responses": {
           "429": {
-            "description": "Too Many Requests",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
+            "description": "Cota individual ou global compartilhada com /api/ia/recomendar-atividade."
           },
           "200": {
             "description": "OK",
@@ -2087,7 +2070,7 @@
             }
           },
           "400": {
-            "description": "Bad Request",
+            "description": "Entrada inválida ou conteúdo bloqueado pelo Lume.",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2096,7 +2079,7 @@
               },
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/MensagemRespostaDTO"
                 }
               },
               "text/json": {
@@ -2151,19 +2134,223 @@
               }
             }
           },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Falha interna, como indisponibilidade do banco ao consultar o contexto."
+          },
           "502": {
-            "description": "Bad Gateway"
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensagemRespostaDTO"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service Unavailable"
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensagemRespostaDTO"
+                }
+              }
+            }
           },
           "504": {
-            "description": "Gateway Timeout"
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MensagemRespostaDTO"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "Bearer": [ ]
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://localhost:7226",
+            "description": "Ambiente de desenvolvimento HTTPS"
+          },
+          {
+            "url": "http://localhost:5215",
+            "description": "Ambiente de testes local HTTP"
+          }
+        ]
+      }
+    },
+    "/api/ia/recomendar-atividade": {
+      "post": {
+        "tags": [
+          "RecomendacaoAtividade"
+        ],
+        "summary": "Sugere uma atividade educacional disponível para a criança.",
+        "description": "Disponível em Development. Informe a criança do responsável autenticado e, opcionalmente, uma disciplina. A sugestão é de consulta e preserva o progresso.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarRecomendacaoAtividadeDTO"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarRecomendacaoAtividadeDTO"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarRecomendacaoAtividadeDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sugestão com origem ia ou regras. Nível de dificuldade ausente é retornado como null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecomendacaoAtividadeRespostaDTO"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Nenhuma atividade elegível para a criança no recorte solicitado, inclusive se a disciplina informada não existe."
+          },
+          "400": {
+            "description": "Corpo inválido ou identificadores fora do intervalo de inteiros positivos.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, invalido ou expirado. A resposta pode apresentar corpo vazio.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Criança inexistente ou fora da conta autenticada. Fora de Development, a própria rota está ausente.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Tipo de conteúdo incompatível. Envie JSON.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite individual ou global compartilhado com /api/ia/perguntar."
+          },
+          "500": {
+            "description": "Falha interna, incluindo falha de acesso ao banco."
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://localhost:7226",
+            "description": "Ambiente de desenvolvimento HTTPS"
+          },
+          {
+            "url": "http://localhost:5215",
+            "description": "Ambiente de testes local HTTP"
           }
         ]
       }
@@ -3396,6 +3583,12 @@
           }
         }
       },
+      "OrigemRecomendacao": {
+        "enum": [
+          "ia",
+          "regras"
+        ]
+      },
       "PerfilResponsavelDTO": {
         "type": "object",
         "properties": {
@@ -3562,6 +3755,47 @@
           }
         }
       },
+      "RecomendacaoAtividadeRespostaDTO": {
+        "required": [
+          "atividadeId",
+          "faseId",
+          "disciplinaId",
+          "nomeAtividade",
+          "nivelDificuldade",
+          "justificativa",
+          "origemRecomendacao"
+        ],
+        "type": "object",
+        "properties": {
+          "atividadeId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "faseId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "disciplinaId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nomeAtividade": {
+            "type": "string"
+          },
+          "nivelDificuldade": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "justificativa": {
+            "type": "string"
+          },
+          "origemRecomendacao": {
+            "$ref": "#/components/schemas/OrigemRecomendacao"
+          }
+        }
+      },
       "RegistrarAceiteTermoDTO": {
         "required": [
           "versaoConsentimento",
@@ -3674,6 +3908,31 @@
               "string"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "SolicitarRecomendacaoAtividadeDTO": {
+        "required": [
+          "criancaId"
+        ],
+        "type": "object",
+        "properties": {
+          "criancaId": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer",
+            "format": "int32"
+          },
+          "disciplinaId": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -3841,6 +4100,9 @@
     },
     {
       "name": "InteligenciaArtificial"
+    },
+    {
+      "name": "RecomendacaoAtividade"
     },
     {
       "name": "Responsavel"

@@ -119,12 +119,13 @@ public sealed class ContextoEducacionalLumeService(IlumineEducaContext context)
     private static string? AtividadePermitida(string valor) => valor.Trim().ToLowerInvariant() switch
     {
         "adição" or "adicao" => "adição",
-        "contagem" => "contagem",
+        "contagem" or "conte e descubra" => "contagem",
         "divisão" or "divisao" => "divisão",
         "escrita" => "escrita",
         "frações" or "fracoes" => "frações",
         "interpretação de texto" or "interpretacao de texto" => "interpretação de texto",
         "leitura" => "leitura",
+        "monte a palavra" => "formação de palavras",
         "multiplicação" or "multiplicacao" => "multiplicação",
         "raciocínio lógico" or "raciocinio logico" => "raciocínio lógico",
         "subtração" or "subtracao" => "subtração",

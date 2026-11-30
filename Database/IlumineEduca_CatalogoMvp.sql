@@ -14,7 +14,13 @@ IF @aplicar IS NULL OR @aplicar NOT IN (0, 1) OR @localDB IS NULL OR @localDB NO
 IF DB_NAME() COLLATE Latin1_General_100_BIN2 <> @bancoEsperado
     OR DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')
     OR ISNULL(CONVERT(int, SERVERPROPERTY('IsLocalDB')), 0) <> @localDB
-    OR (@localDB = 1 AND DB_NAME() COLLATE Latin1_General_100_BIN2 <> N'IlumineEduca_Test')
+    OR (@localDB = 0 AND ISNULL(CONVERT(int, SERVERPROPERTY('EngineEdition')), 0) <> 5)
+    OR (@localDB = 1 AND DB_NAME() COLLATE Latin1_General_100_BIN2 NOT IN (N'IlumineEduca_Test', N'IlumineEduca_Integration_Test')
+        AND NOT (
+            DB_NAME() COLLATE Latin1_General_100_BIN2 LIKE N'IlumineEduca[_]Integration[_]Test[_]%'
+            AND LEN(DB_NAME()) = LEN(N'IlumineEduca_Integration_Test_') + 32
+            AND RIGHT(DB_NAME(), 32) COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^0-9a-f]%'
+        ))
     THROW 51001, N'O banco ou o tipo de instância não corresponde ao destino autorizado.', 1;
 
 DECLARE @disciplinas TABLE (

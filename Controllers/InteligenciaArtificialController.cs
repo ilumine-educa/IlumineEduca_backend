@@ -3,6 +3,7 @@ using Azure.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using IlumineEduca_backend.DTOs;
+using IlumineEduca_backend.Infrastructure;
 using IlumineEduca_backend.Services;
 using System.Text.Json;
 
@@ -34,16 +35,19 @@ namespace IlumineEduca_backend.Controllers
         [EndpointSummary("Enviar uma pergunta ao Lume")]
         [EndpointDescription("Disponível em Development. Informe criancaId (inteiro positivo) para personalizar " +
             "a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. " +
-            "Omitir criancaId ou enviar null mantém a pergunta sem personalização.")]
-        [EnableRateLimiting("LimiteIA")]
-        [ProducesResponseType(429)]
+            "Omitir criancaId ou enviar null mantém a pergunta sem personalização. " +
+            "Em Production, uma requisição autenticada e válida recebe 404.")]
+        [EnableRateLimiting(ProtecaoHttp.LimiteIA)]
+        [ProducesResponseType(typeof(void), 429, Description = "Cota individual ou global compartilhada com /api/ia/recomendar-atividade.")]
         [ProducesResponseType(typeof(IaRespostaDTO), 200)]
         [ProducesResponseType(400)]
         [ProducesResponseType(401)]
         [ProducesResponseType(404)]
-        [ProducesResponseType(502)]
-        [ProducesResponseType(503)]
-        [ProducesResponseType(504)]
+        [ProducesResponseType(415)]
+        [ProducesResponseType(typeof(void), 500, Description = "Falha interna, como indisponibilidade do banco ao consultar o contexto.")]
+        [ProducesResponseType<MensagemRespostaDTO>(502, "application/json")]
+        [ProducesResponseType<MensagemRespostaDTO>(503, "application/json")]
+        [ProducesResponseType<MensagemRespostaDTO>(504, "application/json")]
         public async Task<ActionResult<IaRespostaDTO>> Perguntar(
             [FromBody] IaPerguntaDTO dto,
             CancellationToken cancellationToken)

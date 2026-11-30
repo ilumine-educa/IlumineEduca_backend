@@ -8,6 +8,7 @@ internal static class ProtecaoHttp
 {
     public const string LimiteLogin = "LimiteLogin";
     public const string LimiteCadastro = "LimiteCadastro";
+    public const string LimiteIA = "LimiteIA";
 
     public static string[] LerOrigens(IConfiguration configuration)
     {

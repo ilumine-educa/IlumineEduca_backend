@@ -6,12 +6,14 @@ using System.Threading.RateLimiting;
 using System.Security.Claims;
 using Azure.Core;
 using Azure.Identity;
+using IlumineEduca_backend.Controllers;
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -94,7 +96,15 @@ builder.Services.AddAuthentication(
 });
 
 builder.Services.AddAuthorization();
-builder.Services.AddControllers();
+var mvc = builder.Services.AddControllers();
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddScoped<RecomendacaoAtividadeService>();
+}
+else
+{
+    mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new OcultarRecomendacaoAtividade()));
+}
 
 // Documentacao OpenAPI
 builder.Services.AddOpenApi(options =>
@@ -128,6 +138,17 @@ builder.Services.AddOpenApi(options =>
                     Description = "Ambiente de testes local HTTP"
                 }
             };
+
+            var servidoresLocais = document.Servers.Where(
+                servidor => Uri.TryCreate(servidor.Url, UriKind.Absolute, out var uri) && uri.IsLoopback).ToList();
+            foreach (var caminho in new[] { "/api/ia/perguntar", "/api/ia/recomendar-atividade" })
+            {
+                if (document.Paths?.TryGetValue(caminho, out var rota) == true &&
+                    rota.Operations?.TryGetValue(HttpMethod.Post, out var operacao) == true)
+                {
+                    operacao.Servers = servidoresLocais;
+                }
+            }
 
             // Esquema de autenticacao JWT
             document.Components ??= new OpenApiComponents();
@@ -228,11 +249,23 @@ builder.Services.AddOpenApi(options =>
 
             if (context.Description.HttpMethod == "POST" &&
                 string.Equals(context.Description.RelativePath, "api/ia/perguntar", StringComparison.OrdinalIgnoreCase) &&
-                operation.Responses?.TryGetValue("404", out var respostaLume404) == true &&
-                respostaLume404 is OpenApiResponse erroLume404)
+                operation.Responses is { } respostasLume)
             {
-                erroLume404.Description =
-                    "Lume indisponível neste ambiente, criança inexistente ou criança de outro responsável.";
+                if (respostasLume.TryGetValue("404", out var respostaLume404) && respostaLume404 is OpenApiResponse erroLume404)
+                {
+                    erroLume404.Description =
+                        "Lume indisponível neste ambiente, criança inexistente ou criança de outro responsável.";
+                }
+
+                if (respostasLume.TryGetValue("400", out var respostaLume400) && respostaLume400 is OpenApiResponse erroLume400 &&
+                    erroLume400.Content is { } conteudo400)
+                {
+                    erroLume400.Description = "Entrada inválida ou conteúdo bloqueado pelo Lume.";
+                    conteudo400["application/json"] = new OpenApiMediaType
+                    {
+                        Schema = new OpenApiSchemaReference("MensagemRespostaDTO", context.Document)
+                    };
+                }
             }
 
             // Documentar respostas de autenticacao
@@ -275,7 +308,7 @@ builder.Services.AddOpenApi(options =>
 
 // INTELIGÊNCIA ARTIFICIAL - MICROSOFT FOUNDRY
 
-builder.Services.AddSingleton<TokenCredential>(sp =>
+builder.Services.TryAddSingleton<TokenCredential>(_ =>
 {
     if (builder.Environment.IsDevelopment())
     {
@@ -320,7 +353,7 @@ builder.Services.AddRateLimiter(options =>
             var policy = context.GetEndpoint()?.Metadata
                 .GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
 
-            if (policy == "LimiteIA")
+            if (policy == ProtecaoHttp.LimiteIA)
             {
                 return RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey: "LumeGlobal",
@@ -337,7 +370,7 @@ builder.Services.AddRateLimiter(options =>
         });
 
     // Limite individual por usuario
-    options.AddPolicy("LimiteIA", context =>
+    options.AddPolicy(ProtecaoHttp.LimiteIA, context =>
     {
         var usuarioId =
             context.User.FindFirst("sub")?.Value

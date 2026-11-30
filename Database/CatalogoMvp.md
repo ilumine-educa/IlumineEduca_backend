@@ -75,7 +75,7 @@ As 147 verificações incluem códigos HTTP, conteúdo das respostas e a confer�
 
 ## Aplicação posterior em produção
 
-Procedimento preparado para execução futura pelo operador autorizado. A validação desta entrega ocorreu exclusivamente no LocalDB.
+Procedimento preparado para execução futura pelo operador autorizado. O DACPAC cria o esquema. O script do catálogo insere os dados iniciais. Sua opção `LocalDB=0` exige Azure SQL Database e confere o nome do banco na conexão ativa. A execução foi validada em LocalDB. A compatibilidade com Azure SQL foi revisada no código.
 
 1. Confirme o commit do front-end e o conjunto de atividades que seguirá para o MVP. Use o cliente `sqlcmd` em uma sessão nova, com as opções de autenticação aprovadas para o ambiente. Confirme pela conexão ativa se o servidor, o banco e o esquema correspondem ao destino pretendido.
 2. Na pasta do backend, preencha `$servidor`, `$banco` e `$autenticacao` com o destino autorizado e as opções de autenticação do ambiente. Execute primeiro a prévia.
@@ -88,8 +88,8 @@ Procedimento preparado para execução futura pelo operador autorizado. A valida
 4. Após revisar a prévia, execute o mesmo comando com `Aplicar=1`. Registre as contagens e o mapa emitido. O script desfaz a transação se uma validação ou gravação falhar.
 5. Execute a prévia novamente e confirme zero pendências. Valide `GET /api/disciplina`, `GET /api/disciplina/{id}/fases` e `GET /api/atividade/fase/{id}` com o mapa do destino. Confirme que os IDs preexistentes continuam resolvendo para as mesmas atividades e relacionamentos.
 
-Para reproduzir a prévia local, use a worktree da entrega com `BancoEsperado=IlumineEduca_Test`, `LocalDB=1` e `Aplicar=0`.
+Para reproduzir a prévia local na worktree integrada, use o banco isolado já preparado com `LocalDB=1` e `Aplicar=0`. O script também aceita o banco anterior `IlumineEduca_Test` e nomes com o prefixo `IlumineEduca_Integration_Test_` seguido por 32 caracteres hexadecimais minúsculos.
 
 ```powershell
-sqlcmd -S '(localdb)\MSSQLLocalDB' -E -d IlumineEduca_Test -b -f 65001 -i Database\IlumineEduca_CatalogoMvp.sql -v BancoEsperado=IlumineEduca_Test LocalDB=1 Aplicar=0
+sqlcmd -S '(localdb)\MSSQLLocalDB' -E -d IlumineEduca_Integration_Test -b -f 65001 -i Database\IlumineEduca_CatalogoMvp.sql -v BancoEsperado=IlumineEduca_Integration_Test LocalDB=1 Aplicar=0
 ```
