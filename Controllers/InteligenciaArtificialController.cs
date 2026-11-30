@@ -14,20 +14,27 @@ namespace IlumineEduca_backend.Controllers
     public class InteligenciaArtificialController : ControllerBase
     {
         private readonly InteligenciaArtificialService _service;
+        private readonly ContextoEducacionalLumeService _contextoEducacional;
         private readonly IWebHostEnvironment _environment;
         private readonly ILogger<InteligenciaArtificialController> _logger;
 
         public InteligenciaArtificialController(
             InteligenciaArtificialService service,
+            ContextoEducacionalLumeService contextoEducacional,
             IWebHostEnvironment environment,
             ILogger<InteligenciaArtificialController> logger)
         {
             _service = service;
+            _contextoEducacional = contextoEducacional;
             _environment = environment;
             _logger = logger;
         }
 
         [HttpPost("perguntar")]
+        [EndpointSummary("Enviar uma pergunta ao Lume")]
+        [EndpointDescription("Disponível em Development. Informe criancaId (inteiro positivo) para personalizar " +
+            "a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. " +
+            "Omitir criancaId ou enviar null mantém a pergunta sem personalização.")]
         [EnableRateLimiting("LimiteIA")]
         [ProducesResponseType(429)]
         [ProducesResponseType(typeof(IaRespostaDTO), 200)]
@@ -55,10 +62,24 @@ namespace IlumineEduca_backend.Controllers
                 });
             }
 
+            if (!int.TryParse(User.FindFirst("sub")?.Value, out var responsavelId) || responsavelId <= 0)
+            {
+                return Unauthorized();
+            }
+
+            ContextoEducacionalLume? contexto = null;
+            if (dto.CriancaId is int criancaId)
+            {
+                contexto = await _contextoEducacional.ConstruirAsync(criancaId, responsavelId, cancellationToken);
+                if (contexto is null)
+                {
+                    return NotFound();
+                }
+            }
+
             try
             {
-                var resposta = await _service.PerguntarAsync(
-                    dto, cancellationToken);
+                var resposta = await _service.PerguntarAsync(dto.Mensagem, contexto, cancellationToken);
 
                 return Ok(resposta);
             }
