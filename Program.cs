@@ -1,4 +1,3 @@
-
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.Services;
 using Microsoft.EntityFrameworkCore;
@@ -35,6 +34,8 @@ builder.Services.AddScoped<AcessibilidadeService>();
 builder.Services.AddScoped<AtividadeService>();
 builder.Services.AddScoped<DadosUsoService>();
 builder.Services.AddScoped<TermoDeUsoService>();
+builder.Services.AddScoped<DisciplinaService>();
+builder.Services.AddScoped<FaseService>();
 
 // Chave secreta JWT
 var jwtKey = builder.Configuration["Jwt:Key"]
@@ -91,26 +92,24 @@ builder.Services.AddOpenApi(options =>
                 "Autenticacao JWT com validade de 1 hora.";
 
             // Servidores disponiveis
-
             document.Servers = new List<OpenApiServer>
-        {
-            new OpenApiServer
             {
-                Url = "https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net",
-                Description = "Ambiente Azure"
-            },
-            new OpenApiServer
-            {
-                Url = "https://localhost:7226",
-                Description = "Ambiente de desenvolvimento HTTPS"
-            },
-            new OpenApiServer
-            {
-                Url = "http://localhost:5215",
-                Description = "Ambiente de testes local HTTP"
-            }
-        };
-
+                new OpenApiServer
+                {
+                    Url = "https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net",
+                    Description = "Ambiente Azure"
+                },
+                new OpenApiServer
+                {
+                    Url = "https://localhost:7226",
+                    Description = "Ambiente de desenvolvimento HTTPS"
+                },
+                new OpenApiServer
+                {
+                    Url = "http://localhost:5215",
+                    Description = "Ambiente de testes local HTTP"
+                }
+            };
 
             // Esquema de autenticacao JWT
             document.Components ??= new OpenApiComponents();
@@ -247,6 +246,7 @@ builder.Services.AddOpenApi(options =>
         });
 });
 
+// Inicializacao da aplicacao
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
