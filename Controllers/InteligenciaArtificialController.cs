@@ -15,13 +15,16 @@ namespace IlumineEduca_backend.Controllers
     {
         private readonly InteligenciaArtificialService _service;
         private readonly IWebHostEnvironment _environment;
+        private readonly ILogger<InteligenciaArtificialController> _logger;
 
         public InteligenciaArtificialController(
             InteligenciaArtificialService service,
-            IWebHostEnvironment environment)
+            IWebHostEnvironment environment,
+            ILogger<InteligenciaArtificialController> logger)
         {
             _service = service;
             _environment = environment;
+            _logger = logger;
         }
 
         [HttpPost("perguntar")]
@@ -71,13 +74,15 @@ namespace IlumineEduca_backend.Controllers
 
             catch (AuthenticationFailedException)
             {
+                _logger.LogWarning("Credencial do Lume indisponível.");
                 return StatusCode(503, new
                 {
                     mensagem = "Serviço de IA indisponível."
                 });
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException erro)
             {
+                _logger.LogWarning("Falha HTTP do Lume. Status remoto: {StatusRemoto}.", (int?)erro.StatusCode);
                 return StatusCode(502, new
                 {
                     mensagem = "Não foi possível comunicar com o Lume."
@@ -85,6 +90,7 @@ namespace IlumineEduca_backend.Controllers
             }
             catch (InvalidOperationException)
             {
+                _logger.LogWarning("O Lume não teve uma resposta completa ou configuração válida.");
                 return StatusCode(502, new
                 {
                     mensagem = "Não foi possível gerar uma resposta válida."
@@ -92,14 +98,24 @@ namespace IlumineEduca_backend.Controllers
             }
             catch (JsonException)
             {
+                _logger.LogWarning("O Lume retornou um JSON inválido ou incompatível.");
                 return StatusCode(502, new
                 {
                     mensagem = "Resposta inválida do serviço de IA."
                 });
             }
+            catch (IOException)
+            {
+                _logger.LogWarning("Falha ao ler a resposta do Lume.");
+                return StatusCode(502, new
+                {
+                    mensagem = "Não foi possível comunicar com o Lume."
+                });
+            }
             catch (OperationCanceledException)
                 when (!cancellationToken.IsCancellationRequested)
             {
+                _logger.LogWarning("Tempo limite esgotado ao consultar o Lume.");
                 return StatusCode(504, new
                 {
                     mensagem = "O Lume demorou muito para responder."

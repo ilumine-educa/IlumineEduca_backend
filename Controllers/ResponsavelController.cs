@@ -1,4 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using IlumineEduca_backend.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using System.Security.Claims;
 using IlumineEduca_backend.DTOs;
@@ -18,6 +20,8 @@ public class ResponsavelController : ControllerBase
     }
 
     [HttpPost("cadastro")]
+    [EnableRateLimiting(ProtecaoHttp.LimiteCadastro)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(CadastroResponsavelRespostaDTO),
     StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails),

@@ -10,8 +10,7 @@ namespace IlumineEduca_backend.Services
     {
         private readonly HttpClient _httpClient;
         private readonly TokenCredential _credential;
-        private readonly string _endpoint;
-        private readonly string _scope;
+        private readonly IConfiguration _configuration;
 
         public InteligenciaArtificialService(
             HttpClient httpClient,
@@ -19,135 +18,162 @@ namespace IlumineEduca_backend.Services
             TokenCredential credential)
         {
             _httpClient = httpClient;
+            _configuration = configuration;
             _credential = credential;
-
-            _endpoint = configuration["Foundry:Endpoint"]
-                ?? throw new InvalidOperationException(
-                    "Endpoint do Foundry não configurado.");
-
-            _scope = configuration["Foundry:Scope"]
-                ?? throw new InvalidOperationException(
-                    "Scope do Foundry não configurado.");
         }
 
         public async Task<IaRespostaDTO> PerguntarAsync(
             IaPerguntaDTO dto,
             CancellationToken cancellationToken = default)
         {
-            // Obter o token de acesso ao Azure
-            var token = await _credential.GetTokenAsync(
-                new TokenRequestContext(new[] { _scope }),
-                cancellationToken);
-
-            // Preparar a requisição
-            using var request = new HttpRequestMessage(
-                HttpMethod.Post, _endpoint);
-
-            request.Headers.Authorization =
-                new AuthenticationHeaderValue("Bearer", token.Token);
-
-            request.Content = JsonContent.Create(new
+            var scope = _configuration["Foundry:Scope"];
+            if (string.IsNullOrWhiteSpace(scope) ||
+                !Uri.TryCreate(_configuration["Foundry:Endpoint"], UriKind.Absolute, out var endpoint) ||
+                (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
             {
-                input = dto.Mensagem,
-                stream = false
-            });
-
-            // Enviar a mensagem ao Lume
-            using var response = await _httpClient.SendAsync(
-                request, cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var corpoErro = await response.Content
-                    .ReadAsStringAsync(cancellationToken);
-
-                try
-                {
-                    using var jsonErro = JsonDocument.Parse(corpoErro);
-
-                    if (jsonErro.RootElement.TryGetProperty("error", out var erro)
-                        && erro.TryGetProperty("code", out var codigo)
-                        && codigo.GetString() == "content_filter")
-                    {
-                        throw new ConteudoBloqueadoException();
-                    }
-                }
-                catch (JsonException)
-                {
-                    // Continua tratando como falha de comunicação.
-                }
-
-                throw new HttpRequestException(
-                    "Não foi possível consultar o Lume.",
-                    null,
-                    response.StatusCode);
+                throw new InvalidOperationException("A configuração do Lume está incompleta.");
             }
 
-            // Interpretar o JSON retornado
-            using var json = await JsonDocument.ParseAsync(
-                await response.Content.ReadAsStreamAsync(cancellationToken),
-                cancellationToken: cancellationToken);
+            var token = await _credential.GetTokenAsync(new TokenRequestContext([scope]), cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+            request.Content = JsonContent.Create(new { input = dto.Mensagem, stream = false });
 
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            using var json = await LerJsonAsync(response, cancellationToken);
 
-            var root = json.RootElement;
-
-            // Verificar bloqueios de conteúdo
-            if (root.TryGetProperty("content_filters", out var filters))
+            if (json is not null)
             {
-                foreach (var filter in filters.EnumerateArray())
+                var root = json.RootElement;
+                if (LerTexto(LerCampo(root, "error"), "code") == "content_filter" ||
+                    LerTexto(LerCampo(root, "incomplete_details"), "reason") == "content_filter")
                 {
-                    if (filter.TryGetProperty("blocked", out var blocked)
-                        && blocked.ValueKind == JsonValueKind.True)
-                    {
-                        throw new ConteudoBloqueadoException();
-                    }
+                    throw new ConteudoBloqueadoException();
+                }
+
+                if (response.IsSuccessStatusCode)
+                {
+                    ValidarFiltros(root);
+                    return ExtrairResposta(root);
                 }
             }
 
-            // Verificar se o Lume concluiu a resposta
-            if (!root.TryGetProperty("status", out var status)
-                || status.GetString() != "completed")
+            throw new HttpRequestException("Não foi possível consultar o Lume.", null, response.StatusCode);
+        }
+
+        private static async Task<JsonDocument?> LerJsonAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            try
             {
-                throw new InvalidOperationException(
-                    "O Lume não concluiu a resposta.");
+                await using var corpo = await response.Content.ReadAsStreamAsync(cancellationToken);
+                return await JsonDocument.ParseAsync(corpo, cancellationToken: cancellationToken);
+            }
+            catch (JsonException) when (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+        }
+
+        private static void ValidarFiltros(JsonElement root)
+        {
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException("A resposta do Lume deve ser um objeto.");
             }
 
+            if (!root.TryGetProperty("content_filters", out var filtros))
+            {
+                return;
+            }
 
-            // Extrair somente o texto da resposta
+            if (filtros.ValueKind != JsonValueKind.Array)
+            {
+                throw new JsonException("Filtros de conteúdo inválidos.");
+            }
+
+            var formatoInvalido = false;
+            foreach (var filtro in filtros.EnumerateArray())
+            {
+                var bloqueio = LerCampo(filtro, "blocked");
+                if (bloqueio.ValueKind == JsonValueKind.True)
+                {
+                    throw new ConteudoBloqueadoException();
+                }
+
+                formatoInvalido |= filtro.ValueKind != JsonValueKind.Object ||
+                    bloqueio.ValueKind is not (JsonValueKind.False or JsonValueKind.Undefined);
+            }
+
+            if (formatoInvalido)
+            {
+                throw new JsonException("Filtros de conteúdo inválidos.");
+            }
+        }
+
+        private static IaRespostaDTO ExtrairResposta(JsonElement root)
+        {
+            if (LerTexto(root, "status") != "completed" ||
+                LerCampo(root, "error").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            {
+                throw new InvalidOperationException("O Lume não concluiu a resposta.");
+            }
+
+            var saida = LerCampo(root, "output");
+            if (saida.ValueKind != JsonValueKind.Array)
+            {
+                throw new JsonException("O Lume retornou uma saída inválida.");
+            }
+
             var textos = new List<string>();
-
-            foreach (var item in root.GetProperty("output").EnumerateArray())
+            foreach (var item in saida.EnumerateArray())
             {
-                if (!item.TryGetProperty("type", out var tipo)
-                    || tipo.GetString() != "message")
+                var tipo = LerTexto(item, "type") ?? throw new JsonException("Item de saída inválido.");
+                if (tipo != "message")
                 {
                     continue;
                 }
 
-                foreach (var content in item.GetProperty("content").EnumerateArray())
+                var conteudos = LerCampo(item, "content");
+                if (conteudos.ValueKind != JsonValueKind.Array)
                 {
-                    if (content.GetProperty("type").GetString() == "output_text")
-                    {
-                        var texto = content.GetProperty("text").GetString();
+                    throw new JsonException("Conteúdo de mensagem inválido.");
+                }
 
-                        if (!string.IsNullOrWhiteSpace(texto))
-                        {
-                            textos.Add(texto);
-                        }
+                foreach (var conteudo in conteudos.EnumerateArray())
+                {
+                    var tipoConteudo = LerTexto(conteudo, "type") ?? throw new JsonException("Tipo de conteúdo inválido.");
+                    if (tipoConteudo == "refusal")
+                    {
+                        throw new ConteudoBloqueadoException();
+                    }
+                    if (tipoConteudo != "output_text")
+                    {
+                        continue;
+                    }
+
+                    var texto = LerTexto(conteudo, "text") ?? throw new JsonException("Texto de resposta inválido.");
+                    if (!string.IsNullOrWhiteSpace(texto))
+                    {
+                        textos.Add(texto);
                     }
                 }
             }
 
             if (textos.Count == 0)
             {
-                throw new InvalidOperationException(
-                    "O Lume não retornou uma resposta válida.");
+                throw new InvalidOperationException("O Lume não retornou uma resposta válida.");
             }
 
-            return new IaRespostaDTO
-            {
-                Resposta = string.Join("\n", textos)
-            };
+            return new IaRespostaDTO { Resposta = string.Join("\n", textos) };
         }
+
+        private static string? LerTexto(JsonElement elemento, string nome)
+        {
+            var campo = LerCampo(elemento, nome);
+            return campo.ValueKind == JsonValueKind.String ? campo.GetString() : null;
+        }
+
+        private static JsonElement LerCampo(JsonElement elemento, string nome) =>
+            elemento.ValueKind == JsonValueKind.Object && elemento.TryGetProperty(nome, out var campo) ? campo : default;
     }
 }

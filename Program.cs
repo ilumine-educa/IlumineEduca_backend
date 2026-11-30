@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.RateLimiting;
+using IlumineEduca_backend.Infrastructure;
+using Microsoft.Data.SqlClient;
+using System.Globalization;
 using System.Threading.RateLimiting;
 using System.Security.Claims;
 using Azure.Core;
@@ -13,6 +16,14 @@ using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// As mensagens internas do SQL podem conter valores de chaves e dados de conexão.
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.None);
+
+var origensFrontend = ProtecaoHttp.LerOrigens(builder.Configuration);
+var configurarProxies = ProtecaoHttp.ConfigurarProxies(builder.Services, builder.Configuration);
+var limiteLogin = ProtecaoHttp.LerLimite(builder.Configuration, "RateLimiting:LoginPermitLimit", 20);
+var limiteCadastro = ProtecaoHttp.LerLimite(builder.Configuration, "RateLimiting:RegistrationPermitLimit", 10);
+
 // Banco de dados
 builder.Services.AddDbContext<IlumineEducaContext>(options =>
     options.UseSqlServer(
@@ -25,9 +36,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        policy.WithOrigins("http://localhost:3000")
+        policy.WithOrigins(origensFrontend)
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .WithExposedHeaders("Retry-After");
     });
 });
 
@@ -267,13 +279,29 @@ builder.Services.AddSingleton<TokenCredential>(sp =>
 builder.Services.AddHttpClient<InteligenciaArtificialService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(60);
-});
+    client.MaxResponseContentBufferSize = 1_048_576;
+}).RemoveAllLoggers();
 
-// RATE LIMITING - INTELIGÊNCIA ARTIFICIAL
+// RATE LIMITING
 
 builder.Services.AddRateLimiter(options =>
 {
-    options.RejectionStatusCode = 429;
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(ProtecaoHttp.LimiteLogin, context => ProtecaoHttp.LimitePorEndereco(context, limiteLogin));
+    options.AddPolicy(ProtecaoHttp.LimiteCadastro, context => ProtecaoHttp.LimitePorEndereco(context, limiteCadastro));
+    options.OnRejected = (context, _) =>
+    {
+        var politica = context.HttpContext.GetEndpoint()?.Metadata
+            .GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
+        if (politica is ProtecaoHttp.LimiteLogin or ProtecaoHttp.LimiteCadastro &&
+            context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var intervalo))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                ((long)Math.Ceiling(intervalo.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return ValueTask.CompletedTask;
+    };
 
     // Limite global da IA
     options.GlobalLimiter =
@@ -327,11 +355,29 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+if (configurarProxies)
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseHttpsRedirection();
 
 app.UseRouting();
 
 app.UseCors("Frontend");
+
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next();
+    }
+    catch (Exception erro) when (!context.Response.HasStarted && erro is (DbUpdateException or SqlException))
+    {
+        app.Logger.LogError("Falha de persistência. Tipo técnico: {TipoFalha}.", erro.GetType().Name);
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    }
+});
 
 app.UseAuthentication();
 app.UseAuthorization();
