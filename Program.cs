@@ -1,3 +1,8 @@
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
+using System.Security.Claims;
+using Azure.Core;
+using Azure.Identity;
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.Services;
 using Microsoft.EntityFrameworkCore;
@@ -246,7 +251,75 @@ builder.Services.AddOpenApi(options =>
         });
 });
 
-// Inicializacao da aplicacao
+// INTELIGÊNCIA ARTIFICIAL - MICROSOFT FOUNDRY
+
+builder.Services.AddSingleton<TokenCredential>(sp =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        return new AzureCliCredential();
+    }
+
+    return new ManagedIdentityCredential(
+        ManagedIdentityId.SystemAssigned);
+});
+
+builder.Services.AddHttpClient<InteligenciaArtificialService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(60);
+});
+
+// RATE LIMITING - INTELIGÊNCIA ARTIFICIAL
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = 429;
+
+    // Limite global da IA
+    options.GlobalLimiter =
+        PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        {
+            var policy = context.GetEndpoint()?.Metadata
+                .GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
+
+            if (policy == "LimiteIA")
+            {
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: "LumeGlobal",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 100,
+                        Window = TimeSpan.FromHours(24),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            }
+
+            return RateLimitPartition.GetNoLimiter("SemLimiteGlobal");
+        });
+
+    // Limite individual por usuario
+    options.AddPolicy("LimiteIA", context =>
+    {
+        var usuarioId =
+            context.User.FindFirst("sub")?.Value
+            ?? context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? "sem-identificador";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: usuarioId,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
+
+// INICIALIZACAO DA APLICACAO
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -256,10 +329,14 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.UseRouting();
+
 app.UseCors("Frontend");
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.UseRateLimiter();
 
 app.MapControllers();
 
