@@ -1,4 +1,9 @@
 
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
+using System.Security.Claims;
+using Azure.Core;
+using Azure.Identity;
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.Services;
 using Microsoft.EntityFrameworkCore;
@@ -88,26 +93,24 @@ builder.Services.AddOpenApi(options =>
                 "Autenticacao JWT com validade de 1 hora.";
 
             // Servidores disponiveis
-
             document.Servers = new List<OpenApiServer>
-        {
-            new OpenApiServer
             {
-                Url = "https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net",
-                Description = "Ambiente Azure"
-            },
-            new OpenApiServer
-            {
-                Url = "https://localhost:7226",
-                Description = "Ambiente de desenvolvimento HTTPS"
-            },
-            new OpenApiServer
-            {
-                Url = "http://localhost:5215",
-                Description = "Ambiente de testes local HTTP"
-            }
-        };
-
+                new OpenApiServer
+                {
+                    Url = "https://ilumine-educa-api-f9cyewdcaaedhjfz.spaincentral-01.azurewebsites.net",
+                    Description = "Ambiente Azure"
+                },
+                new OpenApiServer
+                {
+                    Url = "https://localhost:7226",
+                    Description = "Ambiente de desenvolvimento HTTPS"
+                },
+                new OpenApiServer
+                {
+                    Url = "http://localhost:5215",
+                    Description = "Ambiente de testes local HTTP"
+                }
+            };
 
             // Esquema de autenticacao JWT
             document.Components ??= new OpenApiComponents();
@@ -244,6 +247,73 @@ builder.Services.AddOpenApi(options =>
         });
 });
 
+// INTELIGÊNCIA ARTIFICIAL - MICROSOFT FOUNDRY
+
+builder.Services.AddSingleton<TokenCredential>(sp =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        return new AzureCliCredential();
+    }
+
+    return new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
+});
+
+builder.Services.AddHttpClient<InteligenciaArtificialService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(60);
+});
+
+// RATE LIMITING - INTELIGÊNCIA ARTIFICIAL
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = 429;
+
+    options.GlobalLimiter =
+        PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        {
+            var policy = context.GetEndpoint()?.Metadata
+                .GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
+
+            if (policy == "LimiteIA")
+            {
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: "LumeGlobal",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 100,
+                        Window = TimeSpan.FromHours(24),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            }
+
+            return RateLimitPartition.GetNoLimiter("SemLimiteGlobal");
+        });
+
+
+    options.AddPolicy("LimiteIA", context =>
+    {
+        var usuarioId =
+            context.User.FindFirst("sub")?.Value
+            ?? context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? "sem-identificador";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: usuarioId,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
+
+// INICIALIZACAO DA APLICACAO
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -253,10 +323,14 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.UseRouting();
+
 app.UseCors("Frontend");
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.UseRateLimiter();
 
 app.MapControllers();
 
