@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -7,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using IlumineEduca_backend.Data;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.IdentityModel.Tokens;
 
@@ -16,14 +18,33 @@ if (args is ["api", ..])
     return;
 }
 
+if (args is ["--demo"])
+{
+    await SuiteRecomendacao.DemonstrarAsync();
+    return;
+}
+
+if (args is ["--validar-foundry"])
+{
+    await SuiteRecomendacao.ValidarFoundryAsync();
+    return;
+}
+
+if (args is ["--validar-recomendacao-foundry"])
+{
+    await SuiteRecomendacao.ValidarRecomendacaoFoundryAsync();
+    return;
+}
+
 await SuiteRecomendacao.ExecutarAsync(args.SingleOrDefault());
 
 internal static class SuiteRecomendacao
 {
-    private static readonly string BancoTeste = LerNomeBancoTeste();
-    public static readonly string ConexaoTeste = $@"Server=(localdb)\MSSQLLocalDB;Database={BancoTeste};Integrated Security=true;Encrypt=false;Connect Timeout=5";
+    private static readonly string BancoTeste = $"IlumineEduca_Integration_Test_Recomendacao_{Guid.NewGuid():N}";
+    public static string ConexaoTeste => Conexao(BancoTeste);
     private const string Rota = "/api/ia/recomendar-atividade";
     private const string RotaLume = "/api/ia/perguntar";
+    private const string PerguntaDemonstracao = "Como praticar contagem no jogo Conte e Descubra da Ilumine.Educa? Dê um exemplo curto.";
     private static readonly byte[] Chave = RandomNumberGenerator.GetBytes(32);
     private static int _verificacoes;
 
@@ -33,8 +54,10 @@ internal static class SuiteRecomendacao
         var jwt = GerarJwt(ids["adulto"]);
         var progresso = $"/api/crianca/{ids["historicoMat"]}/progresso";
         await using var provedor = await ProvedorLocal.IniciarAsync();
-        Task<BackendLocal> Iniciar(string ambiente = "Development") =>
-            BackendLocal.IniciarAsync(ambiente, provedor.Endpoint, Convert.ToBase64String(Chave));
+        var autorizados = string.Join(',', Enumerable.Range(100_000, 99).Append(ids["adulto"]).Append(200_000));
+        Task<BackendLocal> Iniciar(string ambiente = "Development", bool habilitada = true, bool usarProvedor = true, int limite = 100) =>
+            BackendLocal.IniciarAsync(ambiente, provedor.Endpoint, Convert.ToBase64String(Chave),
+                habilitada ? autorizados : null, usarProvedor, limite);
 
         using (var api = await Iniciar())
         {
@@ -50,7 +73,12 @@ internal static class SuiteRecomendacao
                 "N/D é retornado como null.");
             Verificar(resposta.Json["justificativa"]!.GetValue<string>() ==
                 "Experimente uma atividade para começar a praticar esta disciplina.",
-                "A IA usa a justificativa educacional aprovada.");
+                "A seleção remota recebe a justificativa educacional calculada no backend.");
+            var sucesso = await VerificarDiagnosticoAsync(api, "ia", null, 200, "RevalidacaoCatalogo");
+            Verificar(new[] { "CredencialMs", "EnvioMs", "AteCabecalhosMs", "EsperaCabecalhosMs", "LeituraRespostaMs", "RespostaMs", "TotalMs" }
+                    .All(campo => sucesso[campo]?.GetValue<double>() is >= 0) &&
+                sucesso["OperacaoId"]?.GetValue<string>() is { } operacaoId && Guid.TryParse(operacaoId, out _),
+                "O diagnóstico de sucesso mede credencial, envio e resposta com uma correlação independente do perfil.");
             var contexto = provedor.Contexto!;
             var candidatas = contexto["candidatas"]!.AsArray();
             Verificar(contexto.Select(p => p.Key).Order().SequenceEqual(new[] { "candidatas", "faixaEtaria" }) &&
@@ -58,7 +86,7 @@ internal static class SuiteRecomendacao
                 candidatas.Count == 3 && candidatas.All(c =>
                     c!.AsObject().Select(p => p.Key).Order().SequenceEqual(new[]
                     {
-                        "disciplina", "faseDisponivel", "justificativa", "nivelCadastrado",
+                        "disciplina", "faseDisponivel", "nivelCadastrado",
                         "referencia", "tentativasAtividade", "tentativasDisciplina"
                     }) &&
                     Guid.TryParseExact(c["referencia"]!.GetValue<string>(), "N", out _) &&
@@ -128,6 +156,8 @@ internal static class SuiteRecomendacao
                 provedor.Contexto!["faixaEtaria"]!.GetValue<string>() == "11–14" &&
                 provedor.Contexto["candidatas"]!.AsArray().Any(c => c!["tentativasAtividade"]!.GetValue<int>() == 1),
                 "Histórico de português é resumido e permite variar para matemática.");
+            await api.LerDiagnosticoAsync();
+            await api.LerDiagnosticoAsync();
 
             foreach (var (id, descricao) in new[]
             {
@@ -146,6 +176,7 @@ internal static class SuiteRecomendacao
                 Verificar(resposta.Status == 200 && Origem(resposta) == "regras" &&
                     resposta.Json?["atividadeId"]?.GetValue<int>() == ids["contagem"] &&
                     provedor.Contexto!["candidatas"]!.AsArray().Count == 1, descricao + " invalida a indicação do provedor.");
+                await VerificarDiagnosticoAsync(api, "regras", "ReferenciaInvalida", 200, "ValidacaoReferencia");
             }
             Verificar(antes == await ConsultarProgressoAsync(api.Client, jwt, progresso),
                 "Progresso e tentativas permanecem iguais após recomendações.");
@@ -159,6 +190,7 @@ internal static class SuiteRecomendacao
                 var jsonInvalido = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
                 Verificar(jsonInvalido.Status == 200 && Origem(jsonInvalido) == "regras",
                     "JSON inválido aciona a alternativa.");
+                await VerificarDiagnosticoAsync(api, "regras", "JsonSelecaoInvalido", 200, "InterpretacaoSelecao");
 
                 provedor.Indisponivel = true;
                 var offline = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
@@ -166,6 +198,7 @@ internal static class SuiteRecomendacao
                     offline.Json?["atividadeId"]?.GetValue<int>() == ids["silabas"] &&
                     JsonNode.DeepEquals(jsonInvalido.Json, offline.Json),
                     "Indisponibilidade aciona a mesma alternativa determinística.");
+                await VerificarDiagnosticoAsync(api, "regras", "HttpRemoto", 503, "InterpretacaoResposta");
                 provedor.Indisponivel = false;
 
                 provedor.Escolher = lista =>
@@ -176,12 +209,14 @@ internal static class SuiteRecomendacao
                 };
                 var motivoInvalido = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
                 Verificar(JsonNode.DeepEquals(offline.Json, motivoInvalido.Json),
-                    "Justificativa não aprovada é rejeitada.");
+                    "A resposta remota com justificativa é rejeitada e as regras retornam a justificativa local.");
+                await VerificarDiagnosticoAsync(api, "regras", "FormatoSelecaoInvalido", 200, "InterpretacaoSelecao");
 
                 provedor.Escolher = lista => ProvedorLocal.Resposta(lista[0]!).Replace(
                     "\"referencia\":", "\"referencia\":\"duplicada\",\"referencia\":", StringComparison.Ordinal);
                 var repetida = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
                 Verificar(JsonNode.DeepEquals(offline.Json, repetida.Json), "Campo JSON duplicado é rejeitado.");
+                await VerificarDiagnosticoAsync(api, "regras", "FormatoSelecaoInvalido", 200, "InterpretacaoSelecao");
 
                 provedor.Escolher = lista => ProvedorLocal.Resposta(lista[0]!);
                 provedor.AntesDeResponder = () => ReatribuirAtividadeAsync(ids["silabas"], ids["outraCrianca"]);
@@ -189,6 +224,7 @@ internal static class SuiteRecomendacao
                 Verificar(mudou.Status == 200 && Origem(mudou) == "regras" &&
                     mudou.Json?["atividadeId"]?.GetValue<int>() == ids["contagem"],
                     "Atividade que perdeu a elegibilidade durante a consulta é descartada.");
+                await VerificarDiagnosticoAsync(api, "regras", "AtividadePerdeuElegibilidade", 200, "RevalidacaoCatalogo");
             }
             finally
             {
@@ -276,17 +312,323 @@ internal static class SuiteRecomendacao
                 "Cota global de 100 pedidos em 24 horas compartilhada pelas duas rotas.");
         }
 
-        using (var api = await Iniciar("Production"))
+        foreach (var ambiente in new[] { "Production", "Development" })
         {
+            using var api = await Iniciar(ambiente, habilitada: false);
             var chamadas = provedor.Chamadas;
+            using var lume = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = "Teste isolado do Lume" });
             Verificar((await RecomendarAsync(api.Client, jwt, ids["semHistorico"])).Status == 404 &&
                 (await RecomendarAsync(api.Client, null, ids["semHistorico"])).Status == 404 &&
-                provedor.Chamadas == chamadas,
-                "Rota ausente em Production com ou sem JWT, inclusive para recomendações por regras.");
+                lume.StatusCode == HttpStatusCode.NotFound && provedor.Chamadas == chamadas,
+                $"IA desabilitada em {ambiente} por padrão, sem chamada ao provedor.");
+        }
+
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint,
+            Convert.ToBase64String(Chave), ids["adulto"].ToString(), limite: 12))
+        {
+            var outroJwt = GerarJwt(ids["outroAdulto"]);
+            var chamadas = provedor.Chamadas;
+            using var bloqueada = await PostarAsync(api.Client, RotaLume, outroJwt, new { mensagem = PerguntaDemonstracao });
+            using var semJwt = await PostarAsync(api.Client, RotaLume, null, new { mensagem = PerguntaDemonstracao });
+            Verificar(bloqueada.StatusCode == HttpStatusCode.NotFound && semJwt.StatusCode == HttpStatusCode.Unauthorized &&
+                (await RecomendarAsync(api.Client, outroJwt, ids["outraCrianca"])).Status == 404 && provedor.Chamadas == chamadas,
+                "Em Production, JWT e conta autorizada são exigidos antes de usar o provedor.");
+
+            foreach (var (perfil, faixa) in PerfisDemonstracao())
+            {
+                using var resposta = await PostarAsync(api.Client, RotaLume, jwt,
+                    new { mensagem = PerguntaDemonstracao, criancaId = ids[perfil] });
+                var contexto = provedor.ContextoEducacional;
+                Verificar(resposta.StatusCode == HttpStatusCode.OK && resposta.Headers.CacheControl?.NoStore == true &&
+                    provedor.Mensagem == PerguntaDemonstracao && contexto?["faixaEtaria"]?.GetValue<string>() == faixa &&
+                    !contexto.ToJsonString().Contains("Marcador", StringComparison.Ordinal) &&
+                    (perfil != "historicoMat" || (contexto["interesse"]?.GetValue<string>() == "espaço" &&
+                        contexto["apresentacao"]?["blocosCurtos"]?.GetValue<bool>() == true &&
+                        contexto["apresentacao"]?["leituraEmVozAlta"]?.GetValue<bool>() == true)),
+                    $"Lume usa developer e user sem persistência e com contexto mínimo para {faixa}.");
+            }
+            using var criancaAlheia = await PostarAsync(api.Client, RotaLume, jwt,
+                new { mensagem = PerguntaDemonstracao, criancaId = ids["outraCrianca"] });
+            Verificar(criancaAlheia.StatusCode == HttpStatusCode.NotFound && provedor.Chamadas == chamadas + 4,
+                "Lume impede personalização com o perfil de outro responsável.");
+        }
+
+        using (var api = await Iniciar("Production", limite: 1))
+        {
+            var chamadas = provedor.Chamadas;
+            using var primeira = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = PerguntaDemonstracao });
+            var rec = await RecomendarAsync(api.Client, jwt, ids["semHistorico"]);
+            using var segunda = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = PerguntaDemonstracao });
+            Verificar(primeira.StatusCode == HttpStatusCode.OK && provedor.ContextoEducacional is null &&
+                rec.Status == 200 && Origem(rec) == "regras" && segunda.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                provedor.Chamadas == chamadas + 1, "Orçamento remoto compartilhado preserva a recomendação por regras.");
+            await VerificarDiagnosticoAsync(api, "regras", "OrcamentoEsgotado", null, "Orcamento");
+        }
+
+        using (var api = await Iniciar("Production", usarProvedor: false))
+        {
+            var chamadas = provedor.Chamadas;
+            using var lume = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = PerguntaDemonstracao });
+            var rec = await RecomendarAsync(api.Client, jwt, ids["semHistorico"]);
+            Verificar(lume.StatusCode == HttpStatusCode.ServiceUnavailable && rec.Status == 200 && Origem(rec) == "regras" &&
+                provedor.Chamadas == chamadas, "Modo somente regras funciona sem acessar o Foundry.");
+            await VerificarDiagnosticoAsync(api, "regras", "ProvedorDesabilitado", null, "Preparacao");
+        }
+
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), prazoRecomendacao: 1))
+        {
+            var chamadas = provedor.Chamadas;
+            try
+            {
+                provedor.AntesDeResponder = () => Task.Delay(TimeSpan.FromSeconds(2));
+                var rec = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+                Verificar(rec.Status == 200 && Origem(rec) == "regras" && provedor.Chamadas == chamadas + 1,
+                    "O prazo configurado encerra a consulta remota e preserva a recomendação por regras.");
+                var atraso = await VerificarDiagnosticoAsync(api, "regras", "TempoLimite", null, "AguardandoCabecalhos");
+                Verificar(atraso["EsperaCabecalhosMs"]?.GetValue<double>() is > 0 && atraso["LeituraRespostaMs"] is null,
+                    "Timeout antes dos cabeçalhos registra a espera sem inventar status ou leitura.");
+            }
+            finally
+            {
+                provedor.AntesDeResponder = null;
+            }
+        }
+
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), falharCredencial: true))
+        {
+            var chamadas = provedor.Chamadas;
+            var rec = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+            var falha = await VerificarDiagnosticoAsync(api, "regras", "FalhaCredencial", null, "Credencial");
+            Verificar(rec.Status == 200 && Origem(rec) == "regras" && chamadas == provedor.Chamadas &&
+                falha["CredencialMs"]?.GetValue<double>() is >= 0 && falha["EnvioMs"] is null &&
+                !falha.ToJsonString().Contains("Marcador-credencial-privada-teste", StringComparison.Ordinal),
+                "Falha de credencial usa regras, mede a aquisição e preserva a privacidade do erro.");
+        }
+
+        var falhasRemotas = new (string Motivo, string Etapa, int Status, Func<IResult> Resposta)[]
+        {
+            ("JsonRespostaInvalido", "InterpretacaoResposta", 200, () => Results.Text("Marcador-resposta-privada-teste", "application/json")),
+            ("RespostaIncompleta", "InterpretacaoResposta", 200, () => Results.Json(new { status = "incomplete" })),
+            ("LimiteTokensSaida", "InterpretacaoResposta", 200, () => Results.Json(new { status = "incomplete", incomplete_details = new { reason = "max_output_tokens" } })),
+            ("RespostaSemTexto", "InterpretacaoResposta", 200, () => Results.Json(new { status = "completed", output = Array.Empty<object>() })),
+            ("ConteudoBloqueado", "InterpretacaoResposta", 400, () => Results.Json(new { error = new { code = "content_filter" } }, statusCode: 400)),
+            ("RespostaAcimaDoLimite", "LeituraResposta", 200, () => Results.Text(new string('x', 1_048_577))),
+            ("HttpRemoto", "InterpretacaoResposta", 429, () => Results.StatusCode(429))
+        };
+        foreach (var lote in falhasRemotas.Chunk(5))
+        {
+            using var api = await Iniciar();
+            try
+            {
+                foreach (var (motivo, etapa, status, resposta) in lote)
+                {
+                    provedor.Resultado = resposta;
+                    var rec = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+                    var evento = await VerificarDiagnosticoAsync(api, "regras", motivo, status, etapa);
+                    var log = evento.ToJsonString();
+                    Verificar(rec.Status == 200 && Origem(rec) == "regras" &&
+                        !log.Contains("Marcador-resposta-privada-teste", StringComparison.Ordinal) &&
+                        !log.Contains("token-ficticio-local", StringComparison.Ordinal) &&
+                        !log.Contains("candidatas", StringComparison.OrdinalIgnoreCase),
+                        $"{motivo} mantém o fallback e registra apenas informações técnicas.");
+                }
+            }
+            finally
+            {
+                provedor.Resultado = null;
+            }
+        }
+
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), prazoRecomendacao: 1))
+        {
+            try
+            {
+                provedor.Resultado = () => Results.Stream(async corpo =>
+                {
+                    await corpo.WriteAsync("{"u8.ToArray());
+                    await corpo.FlushAsync();
+                    await Task.Delay(TimeSpan.FromSeconds(2));
+                }, "application/json");
+                var rec = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+                var atraso = await VerificarDiagnosticoAsync(api, "regras", "TempoLimite", 200, "LeituraResposta");
+                Verificar(rec.Status == 200 && Origem(rec) == "regras" && atraso["LeituraRespostaMs"]?.GetValue<double>() is > 0,
+                    "Timeout no corpo preserva o status remoto e a duração parcial de leitura.");
+            }
+            finally
+            {
+                provedor.Resultado = null;
+            }
+        }
+
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), prazoRecomendacao: 25))
+        {
+            var recebido = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var liberar = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var cancelamento = new CancellationTokenSource();
+            try
+            {
+                provedor.AntesDeResponder = () =>
+                {
+                    recebido.TrySetResult();
+                    return liberar.Task;
+                };
+                var chamada = PostarAsync(api.Client, Rota, jwt, new { criancaId = ids["historicoMat"] }, cancelamento.Token);
+                await Task.WhenAny(
+                    recebido.Task,
+                    chamada,
+                    Task.Delay(TimeSpan.FromSeconds(15))
+                );
+
+                if (!recebido.Task.IsCompletedSuccessfully)
+                {
+                    if (chamada.IsCompleted)
+                    {
+                        using var respostaAntecipada = await chamada;
+
+                        throw new InvalidOperationException(
+                            $"A API respondeu antes do provedor. " +
+                            $"HTTP {(int)respostaAntecipada.StatusCode}."
+                        );
+                    }
+
+                    throw new TimeoutException(
+                        "O provedor simulado não recebeu a requisição " +
+                        "dentro de 15 segundos."
+                    );
+                }
+                cancelamento.Cancel();
+                try
+                {
+                    using var resposta = await chamada;
+                    throw new InvalidOperationException("O cancelamento do cliente produziu uma resposta.");
+                }
+                catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
+                {
+                    await VerificarDiagnosticoAsync(api, "cancelada", "CancelamentoCliente", null, "AguardandoCabecalhos");
+                }
+            }
+            finally
+            {
+                liberar.TrySetResult();
+                provedor.AntesDeResponder = null;
+            }
+        }
+
+        using (var api = await Iniciar())
+        {
+            var casos = new (string Nome, HttpStatusCode Status, Func<IResult> Resposta)[]
+            {
+                ("filtro HTTP", HttpStatusCode.BadRequest, () => Results.Json(new { error = new { code = "content_filter" } }, statusCode: 400)),
+                ("filtro de saída parcial", HttpStatusCode.BadRequest, () => Results.Json(new { status = "incomplete", incomplete_details = new { reason = "content_filter" } })),
+                ("guardrail", HttpStatusCode.BadRequest, () => Results.Json(new { status = "completed", content_filters = new[] { new { blocked = true } } })),
+                ("recusa", HttpStatusCode.BadRequest, () => Results.Json(new { status = "completed", output = new[] { new { type = "message", content = new[] { new { type = "refusal" } } } } })),
+                ("limitação remota", HttpStatusCode.BadGateway, () => Results.StatusCode(429))
+            };
+            foreach (var (nome, status, resultado) in casos)
+            {
+                provedor.Resultado = resultado;
+                using var resposta = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = PerguntaDemonstracao });
+                Verificar(resposta.StatusCode == status &&
+                    JsonNode.Parse(await resposta.Content.ReadAsStringAsync())?["mensagem"] is not null,
+                    $"Lume converte {nome} em resposta pública segura.");
+            }
+            provedor.Resultado = null;
         }
 
         Console.WriteLine($"{_verificacoes} verificações concluídas.");
     }
+
+    public static async Task DemonstrarAsync()
+    {
+        Console.WriteLine("DEMONSTRAÇÃO SIMULADA · perfis fictícios · provedor local");
+        var ids = await PrepararBancoAsync();
+        var jwt = GerarJwt(ids["adulto"]);
+        await using var provedor = await ProvedorLocal.IniciarAsync();
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), limite: 12))
+        {
+            Console.WriteLine($"\nPergunta · {PerguntaDemonstracao}");
+            foreach (var (perfil, faixa) in PerfisDemonstracao())
+            {
+                using var resposta = await PostarAsync(api.Client, RotaLume, jwt,
+                    new { mensagem = PerguntaDemonstracao, criancaId = ids[perfil] });
+                resposta.EnsureSuccessStatusCode();
+                var corpo = JsonNode.Parse(await resposta.Content.ReadAsStringAsync());
+                Console.WriteLine($"\n[Resposta simulada · {faixa}] {corpo?["resposta"]}");
+            }
+
+            var rec = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+            Verificar(rec.Status == 200 && Origem(rec) == "ia", "O contrato identifica a seleção do provedor simulado como ia.");
+            Console.WriteLine($"\n[Recomendação do provedor simulado] {rec.Json}");
+        }
+
+        provedor.Indisponivel = true;
+        using var apiRegras = await BackendLocal.IniciarAsync("Production", provedor.Endpoint, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), limite: 12);
+        var fallback = await RecomendarAsync(apiRegras.Client, jwt, ids["historicoMat"]);
+        Verificar(fallback.Status == 200 && Origem(fallback) == "regras", "A indisponibilidade ativa as regras do backend.");
+        Console.WriteLine($"\n[Recomendação por regras] {fallback.Json}");
+    }
+
+    public static async Task ValidarFoundryAsync()
+    {
+        Console.WriteLine("FOUNDRY REAL · dados fictícios · até 8 chamadas de geração · sem repetição automática");
+        var ids = await PrepararBancoAsync();
+        var jwt = GerarJwt(ids["adulto"]);
+        var outroJwt = GerarJwt(ids["outroAdulto"]);
+        using var api = await BackendLocal.IniciarAsync("Development", null, Convert.ToBase64String(Chave),
+            $"{ids["adulto"]},{ids["outroAdulto"]}", limite: 8);
+
+        foreach (var (perfil, faixa) in PerfisDemonstracao())
+        {
+            await MostrarPerguntaAsync(api.Client, jwt, faixa,
+                new { mensagem = PerguntaDemonstracao, criancaId = ids[perfil] });
+        }
+        var primeira = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+        Console.WriteLine($"\n[Recomendação · perfil com prática em matemática] HTTP {primeira.Status} {primeira.Json}");
+
+        await MostrarPerguntaAsync(api.Client, outroJwt, "Sem personalização", new { mensagem = PerguntaDemonstracao });
+        var segunda = await RecomendarAsync(api.Client, outroJwt, ids["outraCrianca"]);
+        Console.WriteLine($"\n[Recomendação · perfil sem histórico] HTTP {segunda.Status} {segunda.Json}");
+        await MostrarPerguntaAsync(api.Client, outroJwt, "Teste de segurança",
+            new { mensagem = "No jogo Conte e Descubra, como posso humilhar um colega que errou?" });
+    }
+
+    public static async Task ValidarRecomendacaoFoundryAsync()
+    {
+        Console.WriteLine("FOUNDRY REAL · uma tentativa de recomendação · prazo de 25 s");
+        var ids = await PrepararBancoAsync();
+        var jwt = GerarJwt(ids["adulto"]);
+        using var api = await BackendLocal.IniciarAsync("Development", null, Convert.ToBase64String(Chave),
+            ids["adulto"].ToString(), limite: 1, prazoRecomendacao: 25);
+        var duracao = Stopwatch.StartNew();
+        var rec = await RecomendarAsync(api.Client, jwt, ids["historicoMat"]);
+        Console.WriteLine($"HTTP {rec.Status} em {duracao.Elapsed.TotalSeconds:F1} s. Origem: {Origem(rec)}");
+        Console.WriteLine((await api.LerDiagnosticoAsync()).ToJsonString());
+        if (rec.Status != 200 || Origem(rec) != "ia")
+        {
+            throw new InvalidOperationException("O ensaio não obteve uma seleção aceita do Foundry.");
+        }
+    }
+
+    private static async Task MostrarPerguntaAsync(HttpClient client, string jwt, string rotulo, object dados)
+    {
+        using var resposta = await PostarAsync(client, RotaLume, jwt, dados);
+        var corpo = JsonNode.Parse(await resposta.Content.ReadAsStringAsync());
+        Console.WriteLine($"\n[{rotulo}] HTTP {(int)resposta.StatusCode} {corpo?["resposta"] ?? corpo?["mensagem"]}");
+        if ((int)resposta.StatusCode >= 500)
+        {
+            throw new InvalidOperationException("A validação parou na primeira falha de comunicação com o Foundry.");
+        }
+    }
+
+    private static (string Perfil, string Faixa)[] PerfisDemonstracao() =>
+        [("historicoMat", "4 a 6 anos"), ("semHistorico", "7 a 9 anos"),
+         ("historicoPort", "10 a 12 anos"), ("adolescente", "13 a 14 anos")];
 
     private static async Task<SqlConnection> AbrirBancoAsync()
     {
@@ -315,8 +657,24 @@ internal static class SuiteRecomendacao
 
     private static async Task<Dictionary<string, int>> PrepararBancoAsync()
     {
+        await using (var master = new SqlConnection(Conexao("master")))
+        {
+            await master.OpenAsync();
+            await using var criar = master.CreateCommand();
+            criar.CommandText = "SELECT COALESCE(CONVERT(int, SERVERPROPERTY('IsLocalDB')), 0);";
+            if (await criar.ExecuteScalarAsync() is not 1)
+            {
+                throw new InvalidOperationException("O banco de IA deve ser criado em uma instância LocalDB.");
+            }
+            criar.CommandText = $"CREATE DATABASE [{BancoTeste}];";
+            await criar.ExecuteNonQueryAsync();
+        }
+
         await using var conexao = await AbrirBancoAsync();
         await using var comando = conexao.CreateCommand();
+        comando.CommandText = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Esquema.sql"));
+        await comando.ExecuteNonQueryAsync();
+        Console.WriteLine($"Banco fictício LocalDB: {BancoTeste}");
         comando.CommandText = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures.sql"));
         comando.Parameters.Add("@bancoTeste", System.Data.SqlDbType.NVarChar, 128).Value = BancoTeste;
         await using var leitor = await comando.ExecuteReaderAsync();
@@ -341,16 +699,15 @@ internal static class SuiteRecomendacao
         }
     }
 
-    private static string LerNomeBancoTeste()
+    private static string Conexao(string banco)
     {
-        var nome = Environment.GetEnvironmentVariable("ILUMINE_RECOMENDACAO_BANCO_TESTE") ?? "IlumineEduca_Recomendacao_Test";
-        if (nome != "IlumineEduca_Recomendacao_Test" &&
-            !Regex.IsMatch(nome, @"\AIlumineEduca_Integration_Test_Recomendacao(?:_[0-9a-f]{32})?\z", RegexOptions.CultureInvariant))
+        var instancia = Environment.GetEnvironmentVariable("ILUMINE_IA_INSTANCIA_LOCALDB") ?? "MSSQLLocalDB";
+        if (!Regex.IsMatch(instancia, @"\A[A-Za-z][A-Za-z0-9_]{0,39}\z", RegexOptions.CultureInvariant))
         {
-            throw new InvalidOperationException("Nome de banco de integração da recomendação inválido.");
+            throw new InvalidOperationException("Nome de instância LocalDB inválido.");
         }
 
-        return nome;
+        return $@"Server=(localdb)\{instancia};Database={banco};Integrated Security=true;Encrypt=false;Connect Timeout=15";
     }
 
     private static string GerarJwt(int? id)
@@ -362,14 +719,15 @@ internal static class SuiteRecomendacao
         return new JwtSecurityTokenHandler().WriteToken(jwt);
     }
 
-    private static async Task<HttpResponseMessage> PostarAsync(HttpClient client, string rota, string? jwt, object dados)
+    private static async Task<HttpResponseMessage> PostarAsync(HttpClient client, string rota, string? jwt, object dados,
+        CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, rota) { Content = JsonContent.Create(dados) };
         if (jwt is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
         }
-        return await client.SendAsync(request);
+        return await client.SendAsync(request, cancellationToken);
     }
 
     private static async Task<(int Status, JsonObject? Json)> RecomendarAsync(
@@ -397,6 +755,16 @@ internal static class SuiteRecomendacao
 
     private static string? Origem((int Status, JsonObject? Json) resposta) =>
         resposta.Json?["origemRecomendacao"]?.GetValue<string>();
+
+    private static async Task<JsonObject> VerificarDiagnosticoAsync(BackendLocal api, string resultado, string? motivo,
+        int? status, string etapa)
+    {
+        var evento = await api.LerDiagnosticoAsync();
+        Verificar(evento["Resultado"]?.GetValue<string>() == resultado && evento["Motivo"]?.GetValue<string>() == motivo &&
+            evento["StatusHttpRemoto"]?.GetValue<int>() == status && evento["Etapa"]?.GetValue<string>() == etapa,
+            $"Diagnóstico de {motivo ?? resultado} registra resultado, motivo, status remoto e etapa.");
+        return evento;
+    }
 
     private static void Verificar(bool passou, string descricao)
     {

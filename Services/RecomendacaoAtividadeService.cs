@@ -3,15 +3,24 @@ using System.Text.Json;
 using Azure.Identity;
 using IlumineEduca_backend.Data;
 using IlumineEduca_backend.DTOs;
+using IlumineEduca_backend.Infrastructure;
 using IlumineEduca_backend.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace IlumineEduca_backend.Services;
 
 public sealed class RecomendacaoAtividadeService(
-    IlumineEducaContext context, InteligenciaArtificialService lume, ILogger<RecomendacaoAtividadeService> logger)
+    IlumineEducaContext context, InteligenciaArtificialService lume, AcessoIa acessoIa,
+    ILogger<RecomendacaoAtividadeService> logger)
 {
     private const int LimiteCandidatasParaIa = 20;
+    private const string InstrucaoSelecao = """
+        Selecione uma atividade educacional da Ilumine.Educa entre as candidatas recebidas.
+        Considere a faixa etária, varie a prática ou sugira revisão. As tentativas indicam uso.
+        As categorias de nível não têm ordem. Preserve as regras de segurança e não faça avaliações clínicas.
+        Responda apenas com um objeto JSON no formato {"referencia":"<referência de uma candidata>"}.
+        Copie a referência exatamente como recebida. Não inclua outros campos, comentários ou Markdown.
+        """;
     private static readonly Expression<Func<Atividade, AtividadeElegivel>> ProjetarAtividade =
         a => new AtividadeElegivel(a.Id, a.FaseId, a.Fase.DisciplinaId, a.Nome, a.NivelDificuldade);
 
@@ -55,24 +64,59 @@ public sealed class RecomendacaoAtividadeService(
                 .ThenBy(a => a.Atividade.DisciplinaId)
                 .ThenBy(a => a.Atividade.Id);
 
-        var candidatas = Ordenar(elegiveis).Take(LimiteCandidatasParaIa)
-            .ToDictionary(_ => Guid.NewGuid().ToString("N"));
-        var escolhida = await ConsultarIaAsync(candidatas, ObterFaixaEtaria(nascimento.Value, agora), cancellationToken);
-        if (escolhida is not null)
+        var diagnostico = new DiagnosticoRecomendacaoFoundry();
+        var resultado = "falha";
+        try
         {
-            var atual = await consulta.Where(a => a.Id == escolhida.Atividade.Id)
-                .Select(ProjetarAtividade).SingleOrDefaultAsync(cancellationToken);
-            if (atual == escolhida.Atividade)
+            ContextoAtividade? escolhida = null;
+            if (acessoIa.ProvedorHabilitado)
             {
-                return (true, CriarResposta(escolhida, OrigemRecomendacao.Ia));
+                var candidatas = Ordenar(elegiveis).Take(LimiteCandidatasParaIa)
+                    .ToDictionary(_ => Guid.NewGuid().ToString("N"));
+                escolhida = await ConsultarIaAsync(candidatas, ObterFaixaEtaria(nascimento.Value, agora),
+                    diagnostico, cancellationToken);
             }
-        }
+            else
+            {
+                diagnostico.Motivo = "ProvedorDesabilitado";
+            }
 
-        // A disponibilidade pode mudar enquanto a consulta remota está em andamento.
-        var alternativa = Ordenar(await consulta.Select(ProjetarAtividade).ToListAsync(cancellationToken)).FirstOrDefault();
-        return alternativa is null
-            ? (await crianca.AnyAsync(cancellationToken), null)
-            : (true, CriarResposta(alternativa, OrigemRecomendacao.Regras));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (escolhida is not null)
+            {
+                diagnostico.Etapa = "RevalidacaoCatalogo";
+                var atual = await consulta.Where(a => a.Id == escolhida.Atividade.Id)
+                    .Select(ProjetarAtividade).SingleOrDefaultAsync(cancellationToken);
+                if (atual == escolhida.Atividade)
+                {
+                    resultado = "ia";
+                    return (true, CriarResposta(escolhida, OrigemRecomendacao.Ia));
+                }
+                diagnostico.Motivo = atual is null ? "AtividadePerdeuElegibilidade" : "AtividadeAlterada";
+            }
+
+            // A disponibilidade pode mudar enquanto a consulta remota está em andamento.
+            var alternativa = Ordenar(await consulta.Select(ProjetarAtividade).ToListAsync(cancellationToken)).FirstOrDefault();
+            if (alternativa is null)
+            {
+                var criancaEncontrada = await crianca.AnyAsync(cancellationToken);
+                resultado = "sem_sugestao";
+                return (criancaEncontrada, null);
+            }
+
+            resultado = "regras";
+            return (true, CriarResposta(alternativa, OrigemRecomendacao.Regras));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            diagnostico.Motivo = "CancelamentoCliente";
+            resultado = "cancelada";
+            throw;
+        }
+        finally
+        {
+            diagnostico.Registrar(logger, resultado);
+        }
     }
 
     private IQueryable<Atividade> ConsultarElegiveis(int criancaId, int? disciplinaId, int responsavelId)
@@ -87,7 +131,8 @@ public sealed class RecomendacaoAtividadeService(
     }
 
     private async Task<ContextoAtividade?> ConsultarIaAsync(
-        Dictionary<string, ContextoAtividade> candidatas, string? faixaEtaria, CancellationToken cancellationToken)
+        Dictionary<string, ContextoAtividade> candidatas, string? faixaEtaria,
+        DiagnosticoRecomendacaoFoundry diagnostico, CancellationToken cancellationToken)
     {
         // Todo texto livre do catálogo e do perfil fica fora da requisição. Os níveis
         // cadastrados são representados somente por categorias temporárias sem ordem.
@@ -107,42 +152,56 @@ public sealed class RecomendacaoAtividadeService(
                 faseDisponivel = 1,
                 nivelCadastrado = par.Value.Atividade.NivelDificuldade is { } nivel ? niveis[nivel] : null,
                 tentativasDisciplina = par.Value.TentativasDisciplina,
-                tentativasAtividade = par.Value.TentativasAtividade,
-                justificativa = par.Value.Justificativa
+                tentativasAtividade = par.Value.TentativasAtividade
             })
         });
-        var mensagem = """
-            Selecione uma atividade educacional entre as candidatas abaixo. Todas estão em fases disponíveis.
-            Considere a faixa etária, varie a prática ou sugira revisão. Tentativas descrevem uso, sem indicar desempenho,
-            aprendizagem ou dificuldade da criança. Os níveis são categorias sem ordem. Não faça avaliações clínicas.
-            Responda com um único objeto JSON com exatamente os campos "referencia" e "justificativa".
-            Copie ambos os campos da candidata escolhida sem alterar seus valores. Não inclua texto extra.
-            """ + "\n" + dados;
 
         using var prazo = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        prazo.CancelAfter(TimeSpan.FromSeconds(8));
+        prazo.CancelAfter(acessoIa.PrazoRecomendacao);
         try
         {
-            var resposta = await lume.PerguntarAsync(mensagem, contexto: null, cancellationToken: prazo.Token);
+            var resposta = await lume.SelecionarAtividadeAsync(InstrucaoSelecao, dados, diagnostico, prazo.Token);
+            diagnostico.Etapa = "InterpretacaoSelecao";
+            prazo.Token.ThrowIfCancellationRequested();
             using var json = JsonDocument.Parse(resposta.Resposta, new JsonDocumentOptions { MaxDepth = 3 });
             var raiz = json.RootElement;
 
-            if (raiz.ValueKind == JsonValueKind.Object && raiz.EnumerateObject().Count() == 2 &&
-                raiz.TryGetProperty("referencia", out var referencia) && referencia.ValueKind == JsonValueKind.String &&
-                raiz.TryGetProperty("justificativa", out var justificativa) && justificativa.ValueKind == JsonValueKind.String &&
-                candidatas.TryGetValue(referencia.GetString()!, out var candidata) &&
-                justificativa.GetString() == candidata.Justificativa)
+            if (raiz.ValueKind != JsonValueKind.Object || raiz.EnumerateObject().Count() != 1 ||
+                !raiz.TryGetProperty("referencia", out var referencia) || referencia.ValueKind != JsonValueKind.String)
             {
-                return candidata;
+                diagnostico.Motivo = "FormatoSelecaoInvalido";
+                return null;
             }
 
-            logger.LogWarning("O Lume retornou uma recomendação fora do contrato.");
+            diagnostico.Etapa = "ValidacaoReferencia";
+            if (!candidatas.TryGetValue(referencia.GetString()!, out var candidata))
+            {
+                diagnostico.Motivo = "ReferenciaInvalida";
+                return null;
+            }
+            return candidata;
         }
-        catch (Exception erro) when (erro is AuthenticationFailedException or ConteudoBloqueadoException
-            or HttpRequestException or IOException or InvalidOperationException or JsonException ||
-            (erro is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning("Falha na recomendação do Lume. Tipo técnico: {TipoFalha}.", erro.GetType().Name);
+            diagnostico.Motivo = prazo.IsCancellationRequested ? "TempoLimite" : "CancelamentoProvedor";
+        }
+        catch (Exception erro) when (erro is AuthenticationFailedException or ConteudoBloqueadoException or
+            HttpRequestException or IOException or InvalidOperationException or JsonException or ProvedorIaIndisponivelException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            diagnostico.Motivo ??= erro switch
+            {
+                ProvedorIaIndisponivelException => "OrcamentoEsgotado",
+                AuthenticationFailedException => "FalhaCredencial",
+                ConteudoBloqueadoException => "ConteudoBloqueado",
+                JsonException when diagnostico.Etapa == "InterpretacaoSelecao" => "JsonSelecaoInvalido",
+                JsonException => "JsonRespostaInvalido",
+                HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded } => "RespostaAcimaDoLimite",
+                HttpRequestException { StatusCode: not null } => "HttpRemoto",
+                HttpRequestException or IOException when diagnostico.Etapa == "LeituraResposta" => "FalhaLeituraResposta",
+                HttpRequestException or IOException => "FalhaTransporte",
+                _ => "RespostaInvalida"
+            };
         }
 
         return null;

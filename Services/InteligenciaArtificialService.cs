@@ -1,9 +1,11 @@
 ﻿using Azure.Core;
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IlumineEduca_backend.DTOs;
+using IlumineEduca_backend.Infrastructure;
 
 namespace IlumineEduca_backend.Services
 {
@@ -28,54 +30,105 @@ namespace IlumineEduca_backend.Services
         private readonly HttpClient _httpClient;
         private readonly TokenCredential _credential;
         private readonly IConfiguration _configuration;
+        private readonly AcessoIa _acessoIa;
 
         public InteligenciaArtificialService(
             HttpClient httpClient,
             IConfiguration configuration,
-            TokenCredential credential)
+            TokenCredential credential,
+            AcessoIa acessoIa)
         {
             _httpClient = httpClient;
             _configuration = configuration;
             _credential = credential;
+            _acessoIa = acessoIa;
         }
 
-        internal async Task<IaRespostaDTO> PerguntarAsync(
+        internal Task<IaRespostaDTO> PerguntarAsync(
             string mensagem,
             ContextoEducacionalLume? contexto,
             CancellationToken cancellationToken)
         {
-            var scope = _configuration["Foundry:Scope"];
-            if (string.IsNullOrWhiteSpace(scope) ||
-                !Uri.TryCreate(_configuration["Foundry:Endpoint"], UriKind.Absolute, out var endpoint) ||
-                (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
+            object entrada = contexto is null ? mensagem : CriarEntradaTipada(
+                OrientacaoEducacional + "\n" + JsonSerializer.Serialize(contexto, OpcoesContexto), mensagem);
+            return ConsultarAsync(entrada, null, cancellationToken);
+        }
+
+        internal Task<IaRespostaDTO> SelecionarAtividadeAsync(string instrucao, string candidatas,
+            DiagnosticoRecomendacaoFoundry diagnostico, CancellationToken cancellationToken) =>
+            ConsultarAsync(CriarEntradaTipada(instrucao, candidatas), diagnostico, cancellationToken);
+
+        private static object CriarEntradaTipada(string instrucao, string mensagem) => new[]
+        {
+            new { type = "message", role = "developer", content = new[] { new { type = "input_text", text = instrucao } } },
+            new { type = "message", role = "user", content = new[] { new { type = "input_text", text = mensagem } } }
+        };
+
+        private async Task<IaRespostaDTO> ConsultarAsync(object entrada, DiagnosticoRecomendacaoFoundry? diagnostico,
+            CancellationToken cancellationToken)
+        {
+            if (!_acessoIa.ProvedorHabilitado)
             {
+                throw new ProvedorIaIndisponivelException();
+            }
+
+            diagnostico?.Etapa = "Configuracao";
+            const string scope = "https://ai.azure.com/.default";
+            if ((_configuration["Foundry:Scope"] ?? scope) != scope ||
+                !Uri.TryCreate(_configuration["Foundry:Endpoint"], UriKind.Absolute, out var endpoint) ||
+                endpoint.Scheme != Uri.UriSchemeHttps || !endpoint.IsDefaultPort ||
+                !endpoint.Host.EndsWith(".services.ai.azure.com", StringComparison.OrdinalIgnoreCase) ||
+                endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.Query != "?api-version=v1" ||
+                !System.Text.RegularExpressions.Regex.IsMatch(endpoint.AbsolutePath,
+                    @"\A/api/projects/[^/]+/agents/[^/]+/endpoint/protocols/openai/responses\z"))
+            {
+                diagnostico?.Motivo = "ConfiguracaoInvalida";
                 throw new InvalidOperationException("A configuração do Lume está incompleta.");
             }
 
-            var token = await _credential.GetTokenAsync(new TokenRequestContext([scope]), cancellationToken);
+            diagnostico?.Etapa = "Orcamento";
+            if (!_acessoIa.TentarReservarChamada())
+            {
+                throw new ProvedorIaIndisponivelException();
+            }
+
+            var token = await ObterTokenAsync(scope, diagnostico, cancellationToken);
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
-            request.Content = contexto is null
-                ? JsonContent.Create(new { input = mensagem, stream = false })
-                : JsonContent.Create(new
-                {
-                    input = new[]
-                    {
-                        new { role = "developer", content = OrientacaoEducacional + "\n" +
-                            JsonSerializer.Serialize(contexto, OpcoesContexto) },
-                        new { role = "user", content = mensagem }
-                    },
-                    stream = false,
-                    store = false
-                });
+            var corpo = new
+            {
+                input = entrada,
+                stream = false,
+                store = false,
+                max_output_tokens = 400,
+                tool_choice = "none"
+            };
+            request.Content = diagnostico is null ? JsonContent.Create(corpo) :
+                diagnostico.CriarConteudo(JsonSerializer.SerializeToUtf8Bytes(corpo));
 
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            using var response = await EnviarAsync(request, diagnostico, cancellationToken);
+            if (diagnostico is not null)
+            {
+                diagnostico.Etapa = "LeituraResposta";
+                try
+                {
+                    // ResponseHeadersRead não aplica o limite de buffer do HttpClient ao corpo.
+                    await response.Content.LoadIntoBufferAsync(_httpClient.MaxResponseContentBufferSize, cancellationToken);
+                }
+                finally
+                {
+                    diagnostico.EncerrarLeitura();
+                }
+                diagnostico.Etapa = "InterpretacaoResposta";
+            }
             using var json = await LerJsonAsync(response, cancellationToken);
 
             if (json is not null)
             {
                 var root = json.RootElement;
-                if (LerTexto(LerCampo(root, "error"), "code") == "content_filter" ||
+                var erro = LerCampo(root, "error");
+                if (LerTexto(erro, "code") == "content_filter" ||
+                    LerTexto(LerCampo(erro, "innererror"), "code") == "ResponsibleAIPolicyViolation" ||
                     LerTexto(LerCampo(root, "incomplete_details"), "reason") == "content_filter")
                 {
                     throw new ConteudoBloqueadoException();
@@ -84,11 +137,47 @@ namespace IlumineEduca_backend.Services
                 if (response.IsSuccessStatusCode)
                 {
                     ValidarFiltros(root);
-                    return ExtrairResposta(root);
+                    return ExtrairResposta(root, diagnostico);
                 }
             }
 
             throw new HttpRequestException("Não foi possível consultar o Lume.", null, response.StatusCode);
+        }
+
+        private async Task<AccessToken> ObterTokenAsync(string scope, DiagnosticoRecomendacaoFoundry? diagnostico,
+            CancellationToken cancellationToken)
+        {
+            diagnostico?.Etapa = "Credencial";
+            var inicio = Stopwatch.GetTimestamp();
+            try
+            {
+                return await _credential.GetTokenAsync(new TokenRequestContext([scope]), cancellationToken);
+            }
+            finally
+            {
+                diagnostico?.CredencialMs = Stopwatch.GetElapsedTime(inicio).TotalMilliseconds;
+            }
+        }
+
+        private async Task<HttpResponseMessage> EnviarAsync(HttpRequestMessage request,
+            DiagnosticoRecomendacaoFoundry? diagnostico, CancellationToken cancellationToken)
+        {
+            if (diagnostico is null)
+            {
+                return await _httpClient.SendAsync(request, cancellationToken);
+            }
+
+            diagnostico.IniciarEnvio();
+            try
+            {
+                var resposta = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                diagnostico.StatusHttpRemoto = (int)resposta.StatusCode;
+                return resposta;
+            }
+            finally
+            {
+                diagnostico.EncerrarEsperaCabecalhos();
+            }
         }
 
         private static async Task<JsonDocument?> LerJsonAsync(HttpResponseMessage response, CancellationToken cancellationToken)
@@ -140,11 +229,21 @@ namespace IlumineEduca_backend.Services
             }
         }
 
-        private static IaRespostaDTO ExtrairResposta(JsonElement root)
+        private static IaRespostaDTO ExtrairResposta(JsonElement root, DiagnosticoRecomendacaoFoundry? diagnostico)
         {
-            if (LerTexto(root, "status") != "completed" ||
+            var status = LerTexto(root, "status");
+            if (status != "completed" ||
                 LerCampo(root, "error").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             {
+                diagnostico?.Motivo = status switch
+                {
+                    "incomplete" when LerTexto(LerCampo(root, "incomplete_details"), "reason") == "max_output_tokens"
+                        => "LimiteTokensSaida",
+                    "incomplete" or "in_progress" or "queued" => "RespostaIncompleta",
+                    "cancelled" => "CancelamentoProvedor",
+                    "completed" or "failed" => "RespostaComErro",
+                    _ => "FormatoRespostaInvalido"
+                };
                 throw new InvalidOperationException("O Lume não concluiu a resposta.");
             }
 
@@ -191,6 +290,7 @@ namespace IlumineEduca_backend.Services
 
             if (textos.Count == 0)
             {
+                diagnostico?.Motivo = "RespostaSemTexto";
                 throw new InvalidOperationException("O Lume não retornou uma resposta válida.");
             }
 

@@ -25,6 +25,8 @@ var origensFrontend = ProtecaoHttp.LerOrigens(builder.Configuration);
 var configurarProxies = ProtecaoHttp.ConfigurarProxies(builder.Services, builder.Configuration);
 var limiteLogin = ProtecaoHttp.LerLimite(builder.Configuration, "RateLimiting:LoginPermitLimit", 20);
 var limiteCadastro = ProtecaoHttp.LerLimite(builder.Configuration, "RateLimiting:RegistrationPermitLimit", 10);
+var acessoIa = new AcessoIa(builder.Configuration);
+builder.Services.AddSingleton(acessoIa);
 
 // Banco de dados
 builder.Services.AddDbContext<IlumineEducaContext>(options =>
@@ -97,7 +99,7 @@ builder.Services.AddAuthentication(
 
 builder.Services.AddAuthorization();
 var mvc = builder.Services.AddControllers();
-if (builder.Environment.IsDevelopment())
+if (acessoIa.Habilitada)
 {
     builder.Services.AddScoped<RecomendacaoAtividadeService>();
 }
@@ -323,7 +325,8 @@ builder.Services.AddHttpClient<InteligenciaArtificialService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(60);
     client.MaxResponseContentBufferSize = 1_048_576;
-}).RemoveAllLoggers();
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+  .RemoveAllLoggers();
 
 // RATE LIMITING
 
@@ -353,7 +356,7 @@ builder.Services.AddRateLimiter(options =>
             var policy = context.GetEndpoint()?.Metadata
                 .GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
 
-            if (policy == ProtecaoHttp.LimiteIA)
+            if (acessoIa.Habilitada && policy == ProtecaoHttp.LimiteIA)
             {
                 return RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey: "LumeGlobal",
@@ -424,6 +427,28 @@ app.Use(async (context, next) =>
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+if (acessoIa.Habilitada)
+{
+    app.Use(async (context, next) =>
+    {
+        if (context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == ProtecaoHttp.LimiteIA)
+        {
+            if (!int.TryParse(context.User.FindFirst("sub")?.Value, out var responsavelId) || responsavelId <= 0)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+
+            if (!acessoIa.Permite(responsavelId))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+        }
+        await next();
+    });
+}
 
 app.UseRateLimiter();
 

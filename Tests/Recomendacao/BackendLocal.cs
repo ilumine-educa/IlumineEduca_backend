@@ -1,8 +1,13 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Azure.Core;
+using Azure.Identity;
 using IlumineEduca_backend.Data;
+using IlumineEduca_backend.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -12,11 +17,28 @@ using Microsoft.Extensions.DependencyInjection;
 
 public sealed class BackendLocalStartup : IHostingStartup
 {
-    public void Configure(IWebHostBuilder builder) => builder.ConfigureServices(services =>
+    public void Configure(IWebHostBuilder builder) => builder.ConfigureServices((contexto, services) =>
     {
-        services.AddSingleton<TokenCredential, CredencialFicticia>();
+        var enderecoProvedor = new Uri(contexto.Configuration["Simulacao:Endpoint"]!);
+        if (!enderecoProvedor.IsLoopback || enderecoProvedor.Scheme != Uri.UriSchemeHttp)
+        {
+            throw new InvalidOperationException("O provedor de teste deve estar em HTTP loopback.");
+        }
+        services.AddSingleton<TokenCredential>(new CredencialFicticia(
+            contexto.Configuration["Simulacao:FalharCredencial"] == "true"));
+        services.AddHttpClient<InteligenciaArtificialService>()
+            .AddHttpMessageHandler(() => new RedirecionarParaProvedorLocal(enderecoProvedor));
         services.AddSingleton<IStartupFilter, VerificacaoServidor>();
     });
+
+    private sealed class RedirecionarParaProvedorLocal(Uri endpoint) : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.RequestUri = endpoint;
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
 
     private sealed class VerificacaoServidor : IStartupFilter
     {
@@ -35,20 +57,23 @@ public sealed class BackendLocalStartup : IHostingStartup
     }
 }
 
-public sealed class CredencialFicticia : TokenCredential
+public sealed class CredencialFicticia(bool falhar) : TokenCredential
 {
     public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-        new("token-ficticio-local", DateTimeOffset.UtcNow.AddMinutes(10));
+        falhar ? throw new AuthenticationFailedException("Marcador-credencial-privada-teste")
+            : new("token-ficticio-local", DateTimeOffset.UtcNow.AddMinutes(10));
 
     public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
         ValueTask.FromResult(GetToken(requestContext, cancellationToken));
 }
 
-internal sealed class BackendLocal(Process processo, HttpClient client) : IDisposable
+internal sealed class BackendLocal(Process processo, HttpClient client, ChannelReader<JsonObject> diagnosticos) : IDisposable
 {
     public HttpClient Client => client;
 
-    public static async Task<BackendLocal> IniciarAsync(string ambiente, string enderecoProvedor, string chave)
+    public static async Task<BackendLocal> IniciarAsync(string ambiente, string? enderecoProvedor, string chave,
+        string? autorizados, bool usarProvedor = true, int limite = 100, int prazoRecomendacao = 8,
+        bool falharCredencial = false)
     {
         using var reserva = new TcpListener(IPAddress.Loopback, 0);
         reserva.Start();
@@ -70,23 +95,39 @@ internal sealed class BackendLocal(Process processo, HttpClient client) : IDispo
         inicio.ArgumentList.Add($"--applicationName={typeof(IlumineEducaContext).Assembly.GetName().Name}");
         inicio.ArgumentList.Add($"--environment={ambiente}");
         inicio.ArgumentList.Add($"--urls={endereco}");
-        inicio.ArgumentList.Add($"--hostingStartupAssemblies={typeof(BackendLocalStartup).Assembly.GetName().Name}");
-        inicio.ArgumentList.Add("--preventHostingStartup=false");
         inicio.ArgumentList.Add($"--ConnectionStrings:DefaultConnection={SuiteRecomendacao.ConexaoTeste}");
-        inicio.ArgumentList.Add($"--Foundry:Endpoint={enderecoProvedor}");
-        inicio.ArgumentList.Add("--Foundry:Scope=local.simulado");
-        inicio.ArgumentList.Add($"--Jwt:Key={chave}");
+        inicio.ArgumentList.Add($"--preventHostingStartup={enderecoProvedor is null}");
+        if (enderecoProvedor is not null)
+        {
+            inicio.ArgumentList.Add($"--hostingStartupAssemblies={typeof(BackendLocalStartup).Assembly.GetName().Name}");
+            inicio.ArgumentList.Add($"--Simulacao:Endpoint={enderecoProvedor}");
+            inicio.ArgumentList.Add($"--Simulacao:FalharCredencial={falharCredencial.ToString().ToLowerInvariant()}");
+            inicio.ArgumentList.Add("--Foundry:Endpoint=https://simulacao.services.ai.azure.com/api/projects/local/agents/Lume/endpoint/protocols/openai/responses?api-version=v1");
+        }
+        inicio.ArgumentList.Add("--Foundry:Scope=https://ai.azure.com/.default");
+        inicio.ArgumentList.Add($"--Foundry:Enabled={usarProvedor}");
+        inicio.ArgumentList.Add($"--IA:Enabled={autorizados is not null}");
+        if (autorizados is not null)
+        {
+            inicio.ArgumentList.Add($"--IA:AllowedResponsavelIds={autorizados}");
+        }
+        inicio.ArgumentList.Add($"--IA:MaxProviderCalls={limite}");
+        inicio.ArgumentList.Add($"--IA:RecommendationTimeoutSeconds={prazoRecomendacao}");
+        inicio.Environment["Jwt__Key"] = chave;
         inicio.ArgumentList.Add("--Logging:LogLevel:Default=Warning");
+        inicio.ArgumentList.Add("--Logging:LogLevel:IlumineEduca_backend.Services.RecomendacaoAtividadeService=Information");
+        inicio.ArgumentList.Add("--Logging:Console:FormatterName=json");
 
         var processo = Process.Start(inicio) ?? throw new InvalidOperationException("Backend de teste indisponível.");
-        var stdout = processo.StandardOutput.ReadToEndAsync();
+        var diagnosticos = Channel.CreateUnbounded<JsonObject>();
+        var stdout = CapturarSaidaAsync(processo.StandardOutput, diagnosticos.Writer);
         var stderr = processo.StandardError.ReadToEndAsync();
         var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = new Uri(endereco),
-            Timeout = TimeSpan.FromSeconds(20)
+            Timeout = TimeSpan.FromSeconds(enderecoProvedor is null ? 65 : 20)
         };
-        var backend = new BackendLocal(processo, client);
+        var backend = new BackendLocal(processo, client, diagnosticos.Reader);
         try
         {
             for (var i = 0; i < 50; i++)
@@ -97,12 +138,12 @@ internal sealed class BackendLocal(Process processo, HttpClient client) : IDispo
                 }
                 try
                 {
-                    using var probe = await client.GetAsync("/__simulado");
-                    if (probe.StatusCode == HttpStatusCode.NoContent)
+                    using var probe = await client.GetAsync(enderecoProvedor is null ? "/api/status" : "/__simulado");
+                    if (probe.StatusCode == (enderecoProvedor is null ? HttpStatusCode.OK : HttpStatusCode.NoContent))
                     {
                         return backend;
                     }
-                    throw new InvalidOperationException($"Override do provedor local indisponível: {(int)probe.StatusCode}.");
+                    throw new InvalidOperationException($"Verificação da API local falhou: {(int)probe.StatusCode}.");
                 }
                 catch (HttpRequestException)
                 {
@@ -114,6 +155,36 @@ internal sealed class BackendLocal(Process processo, HttpClient client) : IDispo
         catch
         {
             backend.Dispose();
+            throw;
+        }
+    }
+
+    public async Task<JsonObject> LerDiagnosticoAsync()
+    {
+        using var prazo = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        return await diagnosticos.ReadAsync(prazo.Token);
+    }
+
+    private static async Task<string> CapturarSaidaAsync(StreamReader saida, ChannelWriter<JsonObject> diagnosticos)
+    {
+        var texto = new StringBuilder();
+        try
+        {
+            while (await saida.ReadLineAsync() is { } linha)
+            {
+                texto.AppendLine(linha);
+                if (linha.StartsWith('{') && JsonNode.Parse(linha) is JsonObject log &&
+                    log["EventId"]?.GetValue<int>() == 4101 && log["State"] is JsonObject estado)
+                {
+                    diagnosticos.TryWrite(estado);
+                }
+            }
+            diagnosticos.TryComplete();
+            return texto.ToString();
+        }
+        catch (Exception erro)
+        {
+            diagnosticos.TryComplete(erro);
             throw;
         }
     }
