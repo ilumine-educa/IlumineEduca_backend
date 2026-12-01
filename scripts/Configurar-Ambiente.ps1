@@ -10,6 +10,8 @@ $ErrorActionPreference = 'Stop'
 $configuracao = @{
     ASPNETCORE_ENVIRONMENT = 'Production'
     DOTNET_ENVIRONMENT = 'Production'
+    IA__Enabled = 'false'
+    Foundry__Enabled = 'false'
     ConnectionStrings__DefaultConnection = 'Server=(localdb)\IlumineEducaDemo;Database=IlumineEduca_Demo;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=15'
     Cors__AllowedOrigins = 'http://localhost:3000'
     Jwt__Key = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))

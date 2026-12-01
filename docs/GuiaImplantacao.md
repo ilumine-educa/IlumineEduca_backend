@@ -1,16 +1,16 @@
 # Guia de implantação do Ilumine.Educa
 
-Backend ASP.NET Core .NET 10, branch `integration/mvp`, referência `2d7bb71`. A contingência usa HTTPS em `https://localhost:7226` e o banco `IlumineEduca_Demo` numa instância SQL Server LocalDB exclusiva do usuário do Windows.
+Backend ASP.NET Core .NET 10. A contingência usa HTTPS em `https://localhost:7226` e o banco `IlumineEduca_Demo` numa instância SQL Server LocalDB exclusiva do usuário do Windows.
 
 ## 1. Preparar outro computador
 
 1. Instale Git, [PowerShell 7.4 ou superior](https://learn.microsoft.com/pt-br/powershell/scripting/install/installing-powershell-on-windows), [SDK .NET 10](https://dotnet.microsoft.com/pt-br/download/dotnet/10.0), [SQL Server Express com LocalDB](https://learn.microsoft.com/pt-br/sql/database-engine/configure-windows/sql-server-express-localdb) e [sqlcmd ODBC](https://learn.microsoft.com/pt-br/sql/tools/sqlcmd/sqlcmd-download-install) no Windows. Abra o PowerShell 7. Se o terminal abrir no Windows PowerShell 5.1 e `pwsh` não for reconhecido, siga o procedimento abaixo para a versão da Microsoft Store.
-2. Clone o backend enquanto houver acesso ao GitHub. Depois, extraia as pastas `scripts`, `Database` e `docs` do ZIP na raiz do clone, aceitando a substituição dos arquivos com o mesmo nome. O ZIP distribui os arquivos de implantação. O código vem da referência do GitHub.
+2. Com acesso ao GitHub, clone o backend e selecione o SHA aprovado para a apresentação. Confirme que ele inclui tanto o código do MVP quanto o kit de implantação. Se você já recebeu a cópia preparada pela equipe, use a raiz dessa cópia.
 
    ```powershell
    git clone --branch integration/mvp https://github.com/ilumine-educa/IlumineEduca_backend.git
    Set-Location IlumineEduca_backend
-   git switch --detach 2d7bb71
+   git switch --detach SHA_APROVADO_DA_APRESENTACAO
    ```
 
 3. Na raiz do backend, instale ou confie no certificado de desenvolvimento se o terminal indicar que falta um certificado confiável. Aceite o diálogo do Windows. Prepare as dependências e o banco enquanto ainda houver internet.
@@ -54,7 +54,7 @@ O primeiro comando abre a sessão do PowerShell 7. Confirme que a versão exibid
   (Import-Clixml .\artifacts\ContaDemo.clixml).GetNetworkCredential().Password | Set-Clipboard
   ```
 
-- `Configurar-Ambiente.ps1` prepara as variáveis da sessão, caso você precise iniciar outro processo manualmente. `Iniciar-Api.ps1` aplica a mesma configuração diretamente ao processo da API. Ela define `ConnectionStrings__DefaultConnection`, `Jwt__Key`, `Cors__AllowedOrigins` e `TermosDeUso__Versao`/`TermosDeUso__Validade`. Uma nova chave JWT local é gerada a cada início, por isso faça login novamente após reiniciar. O modo `Production` preserva as proteções da API e o comportamento existente das rotas de IA nesse modo. O serviço local escuta em loopback.
+- `Configurar-Ambiente.ps1` configura a sessão manual. `Iniciar-Api.ps1` aplica a mesma configuração ao processo da API. As variáveis definem a conexão LocalDB, o JWT, a origem CORS e os termos de uso. Uma nova chave JWT local é gerada a cada início, por isso faça login novamente após reiniciar. Em `Production`, o serviço escuta em loopback e os scripts fixam `IA__Enabled=false` e `Foundry__Enabled=false`. Para mostrar o Lume e as recomendações offline, use o [roteiro simulado](ia-finalizacao.md#frontend-e-apresentação).
 - Para consultar o catálogo, faça login, chame `GET /api/disciplina`, depois `GET /api/disciplina/{disciplinaId}/fases` e `GET /api/atividade/fase/{faseId}` com `Authorization: Bearer <token>`. Consulte o CSV para as duas trilhas e use o `atividadeId` do ambiente em `POST /api/crianca/{criancaId}/dados-uso`.
 
 ## 3. Frontend e apresentação de 02/12/2026
