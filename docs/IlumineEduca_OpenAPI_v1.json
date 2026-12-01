@@ -2024,7 +2024,7 @@
           "InteligenciaArtificial"
         ],
         "summary": "Enviar uma pergunta ao Lume",
-        "description": "Disponível em Development. Informe criancaId (inteiro positivo) para personalizar a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. Omitir criancaId ou enviar null mantém a pergunta sem personalização. Em Production, uma requisição autenticada e válida recebe 404.",
+        "description": "Requer habilitação explícita e uma conta de demonstração autorizada. Informe criancaId (inteiro positivo) para personalizar a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. Omitir criancaId ou enviar null mantém a pergunta sem personalização. Com a IA desabilitada, uma requisição autenticada e válida recebe 404.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2211,7 +2211,7 @@
           "RecomendacaoAtividade"
         ],
         "summary": "Sugere uma atividade educacional disponível para a criança.",
-        "description": "Disponível em Development. Informe a criança do responsável autenticado e, opcionalmente, uma disciplina. A sugestão é de consulta e preserva o progresso.",
+        "description": "Requer habilitação explícita e uma conta de demonstração autorizada. Informe a criança do responsável autenticado e, opcionalmente, uma disciplina. A sugestão preserva o progresso.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2292,7 +2292,7 @@
             }
           },
           "404": {
-            "description": "Criança inexistente ou fora da conta autenticada. Fora de Development, a própria rota está ausente.",
+            "description": "Criança inexistente ou fora da conta autenticada, conta fora da lista de demonstração ou rota desabilitada.",
             "content": {
               "text/plain": {
                 "schema": {

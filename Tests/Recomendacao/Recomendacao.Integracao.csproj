@@ -9,5 +9,6 @@
     <ProjectReference Include="../../IlumineEduca_backend.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <None Update="Fixtures.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/IlumineEduca_Schema.sql" Link="Esquema.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

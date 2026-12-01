@@ -27,12 +27,17 @@ BEGIN
     INSERT dbo.Crianca (nomeCompleto, dataNascimento, dataCriacaoPerfil, tempoIntervalo, idade, responsavelId)
         VALUES ('Perfil ficcao matematica', DATEADD(YEAR, -6, @hoje), @hoje, '00:05', 6, @adulto);
     SET @historicoMat = SCOPE_IDENTITY();
+    UPDATE dbo.Crianca SET gosto = 'espaco' WHERE id = @historicoMat;
+    INSERT dbo.Acessibilidade (fonteAmpliada, darkMode, coresQuentes, audio, dataMudanca, criancaId)
+        VALUES (1, 0, 0, 1, @hoje, @historicoMat);
     INSERT dbo.Crianca (nomeCompleto, dataNascimento, dataCriacaoPerfil, tempoIntervalo, idade, responsavelId)
         VALUES ('Perfil ficcao portugues', DATEADD(YEAR, -12, @hoje), @hoje, '00:05', 12, @adulto);
     SET @historicoPort = SCOPE_IDENTITY();
     INSERT dbo.Crianca (nomeCompleto, dataNascimento, dataCriacaoPerfil, tempoIntervalo, idade, responsavelId)
         VALUES ('Perfil ficcao outra conta', DATEADD(YEAR, -9, @hoje), @hoje, '00:05', 9, @outroAdulto);
     SET @outraCrianca = SCOPE_IDENTITY();
+    INSERT dbo.Crianca (nomeCompleto, dataNascimento, dataCriacaoPerfil, tempoIntervalo, idade, responsavelId)
+        VALUES ('Perfil ficcao adolescente', DATEADD(YEAR, -14, @hoje), @hoje, '00:05', 14, @adulto);
 
     INSERT dbo.Disciplina (nome, descricao, quantidadeFases) VALUES ('Matematica ficticia', 'Marcador-descricao-mat', 2);
     SET @mat = SCOPE_IDENTITY();
@@ -72,10 +77,12 @@ END;
 COMMIT TRANSACTION;
 
 SELECT 'adulto', id FROM dbo.Responsavel WHERE email = 'responsavel.recomendacao.1@example.invalid'
+UNION ALL SELECT 'outroAdulto', id FROM dbo.Responsavel WHERE email = 'responsavel.recomendacao.2@example.invalid'
 UNION ALL SELECT 'semHistorico', id FROM dbo.Crianca WHERE nomeCompleto = 'Marcador-crianca-ficticia'
 UNION ALL SELECT 'historicoMat', id FROM dbo.Crianca WHERE nomeCompleto = 'Perfil ficcao matematica'
 UNION ALL SELECT 'historicoPort', id FROM dbo.Crianca WHERE nomeCompleto = 'Perfil ficcao portugues'
 UNION ALL SELECT 'outraCrianca', id FROM dbo.Crianca WHERE nomeCompleto = 'Perfil ficcao outra conta'
+UNION ALL SELECT 'adolescente', id FROM dbo.Crianca WHERE nomeCompleto = 'Perfil ficcao adolescente'
 UNION ALL SELECT 'mat', id FROM dbo.Disciplina WHERE nome = 'Matematica ficticia'
 UNION ALL SELECT 'port', id FROM dbo.Disciplina WHERE nome = 'Portugues ficticio'
 UNION ALL SELECT 'vazia', id FROM dbo.Disciplina WHERE nome = 'Disciplina vazia'

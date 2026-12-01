@@ -12,31 +12,32 @@ namespace IlumineEduca_backend.Controllers
     [ApiController]
     [Route("api/ia")]
     [Authorize]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class InteligenciaArtificialController : ControllerBase
     {
         private readonly InteligenciaArtificialService _service;
         private readonly ContextoEducacionalLumeService _contextoEducacional;
-        private readonly IWebHostEnvironment _environment;
+        private readonly AcessoIa _acessoIa;
         private readonly ILogger<InteligenciaArtificialController> _logger;
 
         public InteligenciaArtificialController(
             InteligenciaArtificialService service,
             ContextoEducacionalLumeService contextoEducacional,
-            IWebHostEnvironment environment,
+            AcessoIa acessoIa,
             ILogger<InteligenciaArtificialController> logger)
         {
             _service = service;
             _contextoEducacional = contextoEducacional;
-            _environment = environment;
+            _acessoIa = acessoIa;
             _logger = logger;
         }
 
         [HttpPost("perguntar")]
         [EndpointSummary("Enviar uma pergunta ao Lume")]
-        [EndpointDescription("Disponível em Development. Informe criancaId (inteiro positivo) para personalizar " +
+        [EndpointDescription("Requer habilitação explícita e uma conta de demonstração autorizada. Informe criancaId (inteiro positivo) para personalizar " +
             "a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. " +
             "Omitir criancaId ou enviar null mantém a pergunta sem personalização. " +
-            "Em Production, uma requisição autenticada e válida recebe 404.")]
+            "Com a IA desabilitada, uma requisição autenticada e válida recebe 404.")]
         [EnableRateLimiting(ProtecaoHttp.LimiteIA)]
         [ProducesResponseType(typeof(void), 429, Description = "Cota individual ou global compartilhada com /api/ia/recomendar-atividade.")]
         [ProducesResponseType(typeof(IaRespostaDTO), 200)]
@@ -52,8 +53,7 @@ namespace IlumineEduca_backend.Controllers
             [FromBody] IaPerguntaDTO dto,
             CancellationToken cancellationToken)
         {
-            // Liberar inicialmente apenas em desenvolvimento
-            if (!_environment.IsDevelopment())
+            if (!_acessoIa.Habilitada)
             {
                 return NotFound();
             }
@@ -97,6 +97,10 @@ namespace IlumineEduca_backend.Controllers
                 });
             }
 
+            catch (ProvedorIaIndisponivelException)
+            {
+                return StatusCode(503, new { mensagem = "Serviço de IA indisponível." });
+            }
             catch (AuthenticationFailedException)
             {
                 _logger.LogWarning("Credencial do Lume indisponível.");
