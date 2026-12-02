@@ -13,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
 
@@ -256,7 +257,7 @@ builder.Services.AddOpenApi(options =>
                 if (respostasLume.TryGetValue("404", out var respostaLume404) && respostaLume404 is OpenApiResponse erroLume404)
                 {
                     erroLume404.Description =
-                        "Lume indisponível neste ambiente, criança inexistente ou criança de outro responsável.";
+                        "IA desabilitada, responsável fora da lista no modo restrito, criança inexistente ou criança de outro responsável.";
                 }
 
                 if (respostasLume.TryGetValue("400", out var respostaLume400) && respostaLume400 is OpenApiResponse erroLume400 &&
@@ -432,7 +433,8 @@ if (acessoIa.Habilitada)
 {
     app.Use(async (context, next) =>
     {
-        if (context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == ProtecaoHttp.LimiteIA)
+        var endpoint = context.GetEndpoint();
+        if (endpoint?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == ProtecaoHttp.LimiteIA)
         {
             if (!int.TryParse(context.User.FindFirst("sub")?.Value, out var responsavelId) || responsavelId <= 0)
             {
@@ -440,7 +442,12 @@ if (acessoIa.Habilitada)
                 return;
             }
 
-            if (!acessoIa.Permite(responsavelId))
+            var acao = endpoint.Metadata.GetMetadata<ControllerActionDescriptor>();
+            var acessoAmpliado = acessoIa.PermiteTodosAutenticadosNoLume &&
+                acao?.ControllerTypeInfo.AsType() == typeof(InteligenciaArtificialController) &&
+                acao.ActionName == nameof(InteligenciaArtificialController.Perguntar);
+
+            if (!acessoAmpliado && !acessoIa.Permite(responsavelId))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;

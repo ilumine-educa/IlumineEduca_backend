@@ -73,7 +73,7 @@ internal sealed class BackendLocal(Process processo, HttpClient client, ChannelR
 
     public static async Task<BackendLocal> IniciarAsync(string ambiente, string? enderecoProvedor, string chave,
         string? autorizados, bool usarProvedor = true, int limite = 100, int prazoRecomendacao = 8,
-        bool falharCredencial = false)
+        bool falharCredencial = false, string? permitirTodosNoLume = null)
     {
         using var reserva = new TcpListener(IPAddress.Loopback, 0);
         reserva.Start();
@@ -113,6 +113,11 @@ internal sealed class BackendLocal(Process processo, HttpClient client, ChannelR
         }
         inicio.ArgumentList.Add($"--IA:MaxProviderCalls={limite}");
         inicio.ArgumentList.Add($"--IA:RecommendationTimeoutSeconds={prazoRecomendacao}");
+        inicio.Environment.Remove("IA__AllowAllAuthenticated");
+        if (permitirTodosNoLume is not null)
+        {
+            inicio.Environment["IA__AllowAllAuthenticated"] = permitirTodosNoLume;
+        }
         inicio.Environment["Jwt__Key"] = chave;
         inicio.ArgumentList.Add("--Logging:LogLevel:Default=Warning");
         inicio.ArgumentList.Add("--Logging:LogLevel:IlumineEduca_backend.Services.RecomendacaoAtividadeService=Information");
