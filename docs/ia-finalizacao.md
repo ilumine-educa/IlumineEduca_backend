@@ -35,8 +35,9 @@ Use uma instância ou slot restrito à equipe, com acesso limitado por rede ou a
 
 | App setting | Valor e efeito |
 | --- | --- |
-| `IA__Enabled` | `true` habilita as rotas para as contas selecionadas. O padrão é `false`. |
-| `IA__AllowedResponsavelIds` | IDs positivos do `sub` das contas fictícias, separados por vírgula. Exemplo `1,2` só para o banco de demonstração. |
+| `IA__Enabled` | `true` habilita as rotas de IA. O padrão é `false`. |
+| `IA__AllowAllAuthenticated` | `true` libera `POST /api/ia/perguntar` para responsáveis com JWT válido, inclusive fora da lista. O padrão é `false`. Valor ausente ou inválido mantém o modo restrito. A personalização exige vínculo com a criança informada. |
+| `IA__AllowedResponsavelIds` | IDs positivos do `sub` dos responsáveis autorizados, separados por vírgula. A recomendação sempre usa essa lista. Ela continua obrigatória quando `IA__Enabled=true`. |
 | `Foundry__Enabled` | `true` permite chamadas cobradas. Com `false`, a recomendação funciona por regras e a pergunta retorna `503`. |
 | `IA__MaxProviderCalls` | `12` por processo por padrão. Aceita 1 a 100. Lume e recomendação compartilham o contador. Reinícios e réplicas têm contadores independentes. |
 | `IA__RecommendationTimeoutSeconds` | Prazo da recomendação remota. Padrão de 8 segundos, configurável entre 1 e 30. Ao expirar, o backend aplica as regras. |

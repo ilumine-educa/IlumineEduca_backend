@@ -52,12 +52,14 @@ internal static class SuiteRecomendacao
     {
         var ids = await PrepararBancoAsync();
         var jwt = GerarJwt(ids["adulto"]);
+        var outroResponsavelJwt = GerarJwt(ids["outroAdulto"]);
         var progresso = $"/api/crianca/{ids["historicoMat"]}/progresso";
         await using var provedor = await ProvedorLocal.IniciarAsync();
         var autorizados = string.Join(',', Enumerable.Range(100_000, 99).Append(ids["adulto"]).Append(200_000));
-        Task<BackendLocal> Iniciar(string ambiente = "Development", bool habilitada = true, bool usarProvedor = true, int limite = 100) =>
+        Task<BackendLocal> Iniciar(string ambiente = "Development", bool habilitada = true, bool usarProvedor = true,
+            int limite = 100, string? permitirTodosNoLume = null) =>
             BackendLocal.IniciarAsync(ambiente, provedor.Endpoint, Convert.ToBase64String(Chave),
-                habilitada ? autorizados : null, usarProvedor, limite);
+                habilitada ? autorizados : null, usarProvedor, limite, permitirTodosNoLume: permitirTodosNoLume);
 
         using (var api = await Iniciar())
         {
@@ -267,7 +269,7 @@ internal static class SuiteRecomendacao
                 "IDs devem ser números JSON e o endpoint recusa conteúdo sem formato JSON.");
         }
 
-        using (var api = await Iniciar())
+        using (var api = await Iniciar(permitirTodosNoLume: "true"))
         {
             for (var i = 0; i < 2; i++)
             {
@@ -291,7 +293,7 @@ internal static class SuiteRecomendacao
                 "Cota individual de 5 pedidos por minuto compartilhada pelas duas rotas.");
         }
 
-        using (var api = await Iniciar())
+        using (var api = await Iniciar(permitirTodosNoLume: "true"))
         {
             for (var i = 0; i < 99; i++)
             {
@@ -305,7 +307,7 @@ internal static class SuiteRecomendacao
             Verificar((await RecomendarAsync(api.Client, jwt, ids["semHistorico"])).Status == 200,
                 "A recomendação pode consumir a última permissão da cota global.");
             var chamadas = provedor.Chamadas;
-            using var lume = await PostarAsync(api.Client, RotaLume, GerarJwt(200_000), new { mensagem = "Teste isolado do Lume" });
+            using var lume = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt, new { mensagem = "Teste isolado do Lume" });
             Verificar(lume.StatusCode == HttpStatusCode.TooManyRequests &&
                 (await RecomendarAsync(api.Client, jwt, ids["semHistorico"])).Status == 429 &&
                 provedor.Chamadas == chamadas,
@@ -314,24 +316,23 @@ internal static class SuiteRecomendacao
 
         foreach (var ambiente in new[] { "Production", "Development" })
         {
-            using var api = await Iniciar(ambiente, habilitada: false);
+            using var api = await Iniciar(ambiente, habilitada: false, permitirTodosNoLume: "true");
             var chamadas = provedor.Chamadas;
             using var lume = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = "Teste isolado do Lume" });
             Verificar((await RecomendarAsync(api.Client, jwt, ids["semHistorico"])).Status == 404 &&
                 (await RecomendarAsync(api.Client, null, ids["semHistorico"])).Status == 404 &&
                 lume.StatusCode == HttpStatusCode.NotFound && provedor.Chamadas == chamadas,
-                $"IA desabilitada em {ambiente} por padrão, sem chamada ao provedor.");
+                $"IA desabilitada em {ambiente} prevalece sobre a liberação do Lume, sem chamada ao provedor.");
         }
 
         using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint,
             Convert.ToBase64String(Chave), ids["adulto"].ToString(), limite: 12))
         {
-            var outroJwt = GerarJwt(ids["outroAdulto"]);
             var chamadas = provedor.Chamadas;
-            using var bloqueada = await PostarAsync(api.Client, RotaLume, outroJwt, new { mensagem = PerguntaDemonstracao });
+            using var bloqueada = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt, new { mensagem = PerguntaDemonstracao });
             using var semJwt = await PostarAsync(api.Client, RotaLume, null, new { mensagem = PerguntaDemonstracao });
             Verificar(bloqueada.StatusCode == HttpStatusCode.NotFound && semJwt.StatusCode == HttpStatusCode.Unauthorized &&
-                (await RecomendarAsync(api.Client, outroJwt, ids["outraCrianca"])).Status == 404 && provedor.Chamadas == chamadas,
+                (await RecomendarAsync(api.Client, outroResponsavelJwt, ids["outraCrianca"])).Status == 404 && provedor.Chamadas == chamadas,
                 "Em Production, JWT e conta autorizada são exigidos antes de usar o provedor.");
 
             foreach (var (perfil, faixa) in PerfisDemonstracao())
@@ -353,10 +354,53 @@ internal static class SuiteRecomendacao
                 "Lume impede personalização com o perfil de outro responsável.");
         }
 
-        using (var api = await Iniciar("Production", limite: 1))
+        foreach (var valor in new[] { "false", "1" })
+        {
+            using var api = await Iniciar("Production", permitirTodosNoLume: valor);
+            var chamadas = provedor.Chamadas;
+            using var bloqueada = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt,
+                new { mensagem = PerguntaDemonstracao });
+            Verificar(bloqueada.StatusCode == HttpStatusCode.NotFound && provedor.Chamadas == chamadas,
+                $"IA__AllowAllAuthenticated={valor} mantém o Lume restrito à lista.");
+        }
+
+        using (var api = await BackendLocal.IniciarAsync("Production", provedor.Endpoint,
+            Convert.ToBase64String(Chave), ids["adulto"].ToString(), permitirTodosNoLume: "true"))
         {
             var chamadas = provedor.Chamadas;
-            using var primeira = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = PerguntaDemonstracao });
+            var pergunta = new { mensagem = PerguntaDemonstracao };
+            using var primeiro = await PostarAsync(api.Client, RotaLume, jwt, pergunta);
+            using var segundo = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt, pergunta);
+            Verificar(primeiro.StatusCode == HttpStatusCode.OK && segundo.StatusCode == HttpStatusCode.OK &&
+                (await segundo.Content.ReadFromJsonAsync<JsonObject>())?["resposta"]?.GetValue<string>() is { Length: > 0 } &&
+                provedor.Chamadas == chamadas + 2,
+                "Lume aceita o contrato mensagem/resposta para responsáveis dentro e fora da lista.");
+
+            foreach (var token in new[] { null, "invalido", GerarJwt(null), GerarJwt(0) })
+            {
+                using var negada = await PostarAsync(api.Client, RotaLume, token, pergunta);
+                Verificar(negada.StatusCode == HttpStatusCode.Unauthorized && provedor.Chamadas == chamadas + 2,
+                    "Lume ampliado rejeita JWT ausente, inválido ou sem sub positivo antes de consultar o provedor.");
+            }
+
+            using var criancaAlheia = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt,
+                new { mensagem = PerguntaDemonstracao, criancaId = ids["semHistorico"] });
+            Verificar(criancaAlheia.StatusCode == HttpStatusCode.NotFound &&
+                (await RecomendarAsync(api.Client, outroResponsavelJwt, ids["outraCrianca"])).Status == 404 &&
+                provedor.Chamadas == chamadas + 2,
+                "A liberação preserva o vínculo com a criança e a lista da recomendação.");
+
+            using var criancaPropria = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt,
+                new { mensagem = PerguntaDemonstracao, criancaId = ids["outraCrianca"] });
+            Verificar(criancaPropria.StatusCode == HttpStatusCode.OK && provedor.ContextoEducacional is not null &&
+                (await RecomendarAsync(api.Client, jwt, ids["semHistorico"])).Status == 200,
+                "O novo responsável personaliza com a própria criança e o responsável na lista mantém a recomendação.");
+        }
+
+        using (var api = await Iniciar("Production", limite: 1, permitirTodosNoLume: "true"))
+        {
+            var chamadas = provedor.Chamadas;
+            using var primeira = await PostarAsync(api.Client, RotaLume, outroResponsavelJwt, new { mensagem = PerguntaDemonstracao });
             var rec = await RecomendarAsync(api.Client, jwt, ids["semHistorico"]);
             using var segunda = await PostarAsync(api.Client, RotaLume, jwt, new { mensagem = PerguntaDemonstracao });
             Verificar(primeira.StatusCode == HttpStatusCode.OK && provedor.ContextoEducacional is null &&

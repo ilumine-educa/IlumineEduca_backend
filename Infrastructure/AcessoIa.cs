@@ -14,6 +14,9 @@ public sealed class AcessoIa
             return;
         }
 
+        PermiteTodosAutenticadosNoLume =
+            bool.TryParse(configuracao["IA:AllowAllAuthenticated"], out var permiteTodos) && permiteTodos;
+
         var ids = configuracao["IA:AllowedResponsavelIds"]?.Split(',', StringSplitOptions.TrimEntries) ?? [];
         foreach (var id in ids)
         {
@@ -44,6 +47,7 @@ public sealed class AcessoIa
     }
 
     public bool Habilitada { get; }
+    public bool PermiteTodosAutenticadosNoLume { get; }
     public bool ProvedorHabilitado { get; }
     public TimeSpan PrazoRecomendacao { get; }
     public bool Permite(int responsavelId) => _responsaveis.Contains(responsavelId);

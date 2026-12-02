@@ -34,7 +34,8 @@ namespace IlumineEduca_backend.Controllers
 
         [HttpPost("perguntar")]
         [EndpointSummary("Enviar uma pergunta ao Lume")]
-        [EndpointDescription("Requer habilitação explícita e uma conta de demonstração autorizada. Informe criancaId (inteiro positivo) para personalizar " +
+        [EndpointDescription("Requer IA habilitada, JWT válido de responsável e conta na lista autorizada por padrão. " +
+            "Com IA__AllowAllAuthenticated=true, a lista deixa de ser exigida nesta operação. Informe criancaId (inteiro positivo) para personalizar " +
             "a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. " +
             "Omitir criancaId ou enviar null mantém a pergunta sem personalização. " +
             "Com a IA desabilitada, uma requisição autenticada e válida recebe 404.")]

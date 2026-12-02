@@ -2024,7 +2024,7 @@
           "InteligenciaArtificial"
         ],
         "summary": "Enviar uma pergunta ao Lume",
-        "description": "Requer habilitação explícita e uma conta de demonstração autorizada. Informe criancaId (inteiro positivo) para personalizar a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. Omitir criancaId ou enviar null mantém a pergunta sem personalização. Com a IA desabilitada, uma requisição autenticada e válida recebe 404.",
+        "description": "Requer IA habilitada, JWT válido de responsável e conta na lista autorizada por padrão. Com IA__AllowAllAuthenticated=true, a lista deixa de ser exigida nesta operação. Informe criancaId (inteiro positivo) para personalizar a resposta com o contexto educacional mínimo de uma criança do responsável identificado pelo JWT. Omitir criancaId ou enviar null mantém a pergunta sem personalização. Com a IA desabilitada, uma requisição autenticada e válida recebe 404.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2115,7 +2115,7 @@
             }
           },
           "404": {
-            "description": "Lume indisponível neste ambiente, criança inexistente ou criança de outro responsável.",
+            "description": "IA desabilitada, responsável fora da lista no modo restrito, criança inexistente ou criança de outro responsável.",
             "content": {
               "text/plain": {
                 "schema": {
